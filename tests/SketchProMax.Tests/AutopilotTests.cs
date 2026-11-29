@@ -134,6 +134,17 @@ internal static class AutopilotTests
         check("autopilot: stopped short, the report never says met and lists what is still not done", !shortReport.Contains("goal is met") && shortReport.Contains("Still not done")
             && shortReport.Contains("PVC pipes: none modelled"), shortReport);
 
+        // Bug 141: answers typed while the plan is made are added to the goal, never put in its place.
+        var asked = new AutopilotRun { Goal = "Detailed design package for the quay: demolition sequence sheets, pile repair details", State = AutopilotRun.Planning };
+        asked.Goal = Autopilot.AddToGoal(asked, "1- Project number X100 2- Part A is the left part 5. 16m is the spacing");
+        check("autopilot: answers while planning keep the goal and add the answers", asked.Goal.StartsWith("Detailed design package") && asked.Goal.Contains("demolition sequence")
+            && asked.Goal.Contains("More from the user (answers and details): 1- Project number X100"), asked.Goal);
+        asked.State = AutopilotRun.Approval;
+        asked.Goal = Autopilot.AddToGoal(asked, "3- grids named 1-A 2-A");
+        check("autopilot: a change at approval is added too, the first words still there", asked.Goal.StartsWith("Detailed design package") && asked.Goal.Contains("16m is the spacing")
+            && asked.Goal.EndsWith("Change from the user: 3- grids named 1-A 2-A"), asked.Goal);
+        check("autopilot: the first message is the goal, the same words twice are kept once", Autopilot.AddToGoal(new AutopilotRun(), " Model the deck ") == "Model the deck"
+            && Autopilot.AddToGoal(asked, "3- grids named 1-A 2-A") == asked.Goal, "");
         // The review team: two reviewers side by side, read-only, met only when both say so; else it goes back.
         var goal = new AutopilotRun { Goal = "Berths 7-11 package: existing model, PVC pipes, sheets Rev 0 dated 05-11\nChange from the user: TL is inside the Revit model", Plan = "Stage 1 ...\n## When the goal is met\nEvery sheet passes the issue check.", State = AutopilotRun.Running, ReviewRound = 1 };
         var task0 = GoalReview.Task(goal, 0, "Done: 110 sheets.");

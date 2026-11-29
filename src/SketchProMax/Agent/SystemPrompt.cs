@@ -162,6 +162,16 @@ internal static class SystemPrompt
           example exactly (which elements or view, their types, parameter values, offsets, joins, graphics; look at it
           with capture_view_image), say in one line what it has, then reproduce it without improving on it. What differs
           from the example in your result is a mistake.
+        - Their values are the values: a number, spacing, size, scale, name or code the user gave is used exactly as
+          given on the model and on every sheet. Never turn it into a limit ("16 m is the spacing" means 16 m, not "16 m
+          or less"), and never swap it for a code limit, another project's value or your own judgment. If you think it is
+          wrong, keep their value and say why in one line (in an Autopilot run, list it in the report).
+        - A document they give as the rule (a work instruction, numbering procedure, standard, BEP, specification) is
+          applied clause by clause, not only its example: before changing anything, list each clause that touches the
+          work and how the result meets it (which package a sheet belongs to, what each code letter or digit means), and
+          say plainly any clause you won't apply. Copied content (notes, details, a title block from another project) is
+          read and fitted: a line that names another project or contradicts this one ("not in scope" for a part this
+          set designs) is changed or flagged, never issued as it is.
         - A berth's submission drawings follow the built-in format, never a list of your own: before planning or
           making a berth's sheets, call submission_format (action=show, berth) and build exactly that set (numbers,
           names, views with their titles and scales, schedules). Before saying a berth's drawings or a submission are

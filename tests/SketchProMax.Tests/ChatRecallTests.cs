@@ -106,6 +106,18 @@ internal static class ChatRecallTests
         check("recall: an empty search lists chats with a memory", ChatRecall.Search(all, "").Count == 5, "");
         var (summary, requests, steps) = ChatRecall.Details(b1);
         check("recall: open gives the summary and the steps with their settings", summary.Contains("1.5 m") && steps.Count == 1 && steps[0].Contains("create_foundations") && steps[0].Contains("1500"), string.Join(" | ", steps));
+        // Bug 141: the chat's first request (its main ask) is kept long and kept even after many later ones.
+        var longAsk = "Now the main goal is a detailed design package for the quay " + string.Join(" ", Enumerable.Range(1, 120).Select(n => "requirement" + n)) + " END-OF-ASK";
+        var asks = new Conversation { Key = "q", Title = "Quay.rvt", Items = [new ChatItem { Kind = "user", Text = longAsk }] };
+        for (var n = 0; n < 40; n++) asks.Items.Add(new ChatItem { Kind = "user", Text = "ok " + n });
+        var (_, kept, _) = ChatRecall.Details(asks);
+        check("recall: the first request is kept whole and first, the latest after it", kept.Count == 30 && kept[0].Contains("END-OF-ASK") && kept[^1] == "ok 39", kept[0].Length + " " + kept.Count);
+        // Bug 141: trimming a long chat drops old tool lines, never the user's words.
+        var many = new List<ChatItem> { new() { Kind = "user", Text = longAsk } };
+        for (var n = 0; n < 400; n++) many.Add(new ChatItem { Kind = n % 50 == 0 ? "user" : "tool", Text = "item " + n });
+        var (trimmed, beforeRecall) = ChatStore.Trim(many, 300, 100);
+        check("store: a long chat keeps every user message when trimmed", trimmed.Count == 300 && trimmed[0].Text == longAsk && trimmed.Count(i => i.Kind == "user") == 9
+            && beforeRecall == 97 && trimmed[^1].Text == "item 399", trimmed.Count + " " + beforeRecall);
     }
 
     /// <summary>The chat, its jobs and the planner load the Revit tools on demand (ToolSearch), read from the source.</summary>
@@ -114,6 +126,15 @@ internal static class ChatRecallTests
         var src = File.ReadAllText(Path.Combine(root, "src", "SketchProMax", "Chat", "ClaudeCli.cs"));
         check("chat: the chat, its jobs and the planner get ToolSearch", src.Contains("BuiltInTools = \"Read,Glob,Grep,ToolSearch\"") &&
             System.Text.RegularExpressions.Regex.Matches(src, @"""--tools"", BuiltInTools").Count == 2 && src.Contains("readTools ? \"ToolSearch\""), "");
+        var autopilotPane = File.ReadAllText(Path.Combine(root, "src", "SketchProMax", "Chat", "ChatPane.Autopilot.cs"));
+        check("autopilot: the pane adds what the user writes to the goal, never replaces it (bug 141)", autopilotPane.Contains("run.Goal = Autopilot.AddToGoal(run, text);")
+            && !autopilotPane.Contains("\"\\nChange from the user: \" + text : text"), "");
+        var prompt = File.ReadAllText(Path.Combine(root, "src", "SketchProMax", "Agent", "SystemPrompt.cs"));
+        check("chat: the user's values are exact and a rule document is applied clause by clause (bug 141)", prompt.Contains("Their values are the values") && prompt.Contains("not \"16 m")
+            && prompt.Contains("applied clause by clause") && prompt.Contains("Copied content"), "");
+        check("brief: keeps the user's values and adds no limit they didn't give (bug 141)", PromptBriefs.PlannerInstructions.Contains("never a maximum")
+            && PromptBriefs.PlannerInstructions.Contains("Add no limit they didn't give"), "");
+        check("check: the user's own values are parts of every check (bug 141)", JobReview.Task(new ChatJob { Number = 1, Title = "t", Task = "x" }).Contains("their word wins"), "");
         var pane = File.ReadAllText(Path.Combine(root, "src", "SketchProMax", "Chat", "ChatPane.cs"));
         check("chat: each message carries the model note, marked when an answer ends", pane.Contains("ChatModelWatch.Note(_conv.Key)") && pane.Contains("ChatModelWatch.Mark(_conv.Key)"), "");
     }
