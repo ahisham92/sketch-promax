@@ -266,15 +266,16 @@ public sealed class ExportPdfTool : IRevitTool
         "Print sheets or views to PDF (a print/issue set). Defaults to one combined file in Documents\\SketchProMax. Sheets " +
         "go through the issue check first (issue_check), as issue_drawings does: while it has open items for them nothing is " +
         "exported and the result lists them. Views that are not sheets are exported straight away. For a print the user only " +
-        "wants to look at (a check print, a review set, not an issue or submission) pass check_print true: the issue check is " +
-        "skipped. sheet_set takes the sheets from a saved View/Sheet Set and pdf_setup uses a saved PDF export setup (paper " +
-        "size, colour, zoom, hidden items) instead of writing export code.";
+        "wants to look at (a plain \"print to PDF\", a check print, a review set, not an issue or submission) pass check_print " +
+        "true: the issue check is skipped. sheet_set takes the sheets from a saved View/Sheet Set and pdf_setup uses a saved " +
+        "PDF export setup (paper size, colour, zoom, hidden items) instead of writing export code. Several sheets into one " +
+        "PDF are exported one by one and joined, much faster than Revit's own combined export, which slows with every page.";
     public string PropertiesJson => """
     {
       "view_ids": {"type": "array", "items": {"type": "integer"}, "description": "Sheets or views, in order. Or give sheet_set."},
       "sheet_set": {"type": "string", "description": "Name of a saved View/Sheet Set (Revit's Print dialog): its sheets, by sheet number, then its views. Used when view_ids is not given."},
       "pdf_setup": {"type": "string", "description": "Name of a saved PDF export setup (Revit's Export PDF dialog): its paper size, orientation, colour, zoom and hidden items. Default: the setup this model's PDF exports used last time, else Revit's defaults."},
-      "check_print": {"type": "boolean", "description": "true: an internal check print, not an issue or submission. The issue check is skipped and nothing is recorded as issued. Use only when the user says it is for checking or review."},
+      "check_print": {"type": "boolean", "description": "true: a print to look at (the user asks to print or export the drawings with no word of issue or submission, or says it is for checking or review). The issue check is skipped and nothing is recorded as issued."},
       "file_name": {"type": "string", "description": "Name for the combined PDF (no extension)."},
       "combine": {"type": "boolean", "description": "One PDF (default true) or one file per sheet."},
       "folder": {"type": "string"},
@@ -287,7 +288,7 @@ public sealed class ExportPdfTool : IRevitTool
     public ToolResult Execute(UIApplication app, ToolArgs args)
     {
         // A check print is for looking at, not an issue: the issue check (and its model-wide items) doesn't gate it.
-        if (args.OptBool("check_print")) return Export(app, args);
+        if (args.OptBool("check_print")) return ExportFromChat(app, args);
         // From Claude (a bridge call), sheets go through the issue check first, as Issue drawings does and as the ribbon's
         // Export PDF does (UI/IssueGateWindow.Before; Approvals.Call is null there, so it isn't checked twice). Views that
         // are not sheets are not an issue set. Other tools' own exports (redline_apply's revised sheets) call Export.
@@ -309,7 +310,70 @@ public sealed class ExportPdfTool : IRevitTool
             var run = IssueGate.Check(app, sheets, null, null, checkFolder);
             if (run.Blocked) return Refused(run, sheets.Count);
         }
-        return Export(app, args);
+        return ExportFromChat(app, args);
+    }
+
+    /// <summary>
+    /// The export once nothing gates it. Several sheets into one PDF, from a call that can hand on (the chat), go sheet
+    /// by sheet, each its own Revit API call, and are joined at the end (<see cref="SheetBySheet"/>); anything else at once.
+    /// </summary>
+    private ToolResult ExportFromChat(UIApplication app, ToolArgs args)
+    {
+        if (!SheetBySheet.Wanted(args, Ids(app.ActiveUIDocument.Document, args).Count) || Bridge.Jobs.CanContinue(Name) is not { } job)
+            return Export(app, args);
+        var chat = Bridge.Approvals.Call?.Chat;
+        job.Continuation = Stepped(job, chat, args);
+        return ToolResult.Ok(new
+        {
+            status = "exporting sheet by sheet", job = job.Id,
+            next = $"The sheets are being exported one by one and joined into one PDF. Call wait_for_job (job_id {job.Id}) for the result.",
+        });
+    }
+
+    /// <summary>The chat's sheet-by-sheet export as the job's continuation; ends the job.</summary>
+    private async Task<ToolResult> Stepped(Bridge.Job job, Bridge.JobControl? chat, ToolArgs args)
+    {
+        try { return await ExportInSteps(() => job.CancelRequested || chat?.Halting == true, args).ConfigureAwait(false); }
+        finally
+        {
+            job.Finished = DateTime.UtcNow;
+            if (Bridge.Jobs.Running == job) Bridge.Jobs.Running = null;
+        }
+    }
+
+    /// <summary>
+    /// Exports the sheets one per Revit API call into a scratch folder, then joins them into the one PDF off Revit's
+    /// thread. Revit's own combined export takes longer for every page already written (2 s for the first page, over a
+    /// minute by the 30th, in one call), so 70 sheets took more than an hour; one by one each takes its own few seconds
+    /// and Revit answers between them. A stop ends it between sheets with nothing written.
+    /// </summary>
+    private async Task<ToolResult> ExportInSteps(Func<bool> stopping, ToolArgs args)
+    {
+        var steps = await App.Dispatcher.InvokeAsync(app =>
+        {
+            var doc = app.ActiveUIDocument?.Document ?? throw new InvalidOperationException("No model is open in Revit any more.");
+            return SheetBySheet.Start(doc, Plan(doc, args));
+        }).ConfigureAwait(false);
+        try
+        {
+            if (steps.Refusal is { } refused) return ToolResult.Error(refused);
+            for (var i = 0; i < steps.Count; i++)
+            {
+                CancelPoint.Stop("PDF export", i, steps.Count);
+                if (stopping()) return ToolResult.Error($"{CancelPoint.Stopped}. {i} of {steps.Count} sheet(s) were exported; no PDF was written.");
+                Bridge.Jobs.Report($"Exporting sheet {i + 1} of {steps.Count} to PDF");
+                var step = i;
+                var failed = await App.Dispatcher.InvokeAsync(app => FailureGuard.Run(() =>
+                {
+                    try { return steps.One(app.ActiveUIDocument?.Document, step); }
+                    catch (Exception ex) { return ToolResult.Error(Bridge.BridgeServer.Describe(this, ex)); }
+                })).ConfigureAwait(false);
+                if (failed.IsError) return failed;
+            }
+            Bridge.Jobs.Report($"Joining {steps.Count} sheets into one PDF");
+            return await Task.Run(() => steps.Join(CheckPrintNote(args))).ConfigureAwait(false);
+        }
+        finally { steps.Dispose(); }
     }
 
     /// <summary>The sheets among view_ids (placeholders left out): what the issue check gates.</summary>
@@ -380,6 +444,7 @@ public sealed class ExportPdfTool : IRevitTool
             var run = await App.Dispatcher.InvokeAsync(app => checking.Finish(app)).ConfigureAwait(false);
             if (run.Blocked) return Refused(run, ids.Count);
             if (Stopping()) return ToolResult.Error($"{CancelPoint.Stopped}. The issue check was clear, but nothing was exported.");
+            if (SheetBySheet.Wanted(args, ids.Count)) return await ExportInSteps(Stopping, args).ConfigureAwait(false);
             Bridge.Jobs.Report($"Exporting {ids.Count} sheet(s) to PDF");
             return await App.Dispatcher.InvokeAsync(app => FailureGuard.Run(() =>
             {
@@ -398,10 +463,16 @@ public sealed class ExportPdfTool : IRevitTool
         }
     }
 
-    /// <summary>The export itself, with no issue check: the ribbon (after its own check), the tests and other tools' exports.</summary>
-    internal static ToolResult Export(UIApplication app, ToolArgs args)
+    /// <summary>What an export writes, read from the call before anything is exported.</summary>
+    internal sealed record PdfPlan(string Folder, List<ElementId> Ids, PDFExportOptions Options, string? Pattern, string? DefaultsNote)
     {
-        var doc = app.ActiveUIDocument.Document;
+        /// <summary>The one combined file, or null for one file per sheet.</summary>
+        public string? Combined => Pattern is null && Options.Combine ? Path.Combine(Folder, Options.FileName + ".pdf") : null;
+    }
+
+    /// <summary>The folder, views, saved setup and naming of this call (this model's from last time where left out).</summary>
+    internal static PdfPlan Plan(Document doc, ToolArgs args)
+    {
         var folder = Folder(args);
         var ids = Ids(doc, args);
         // The setup and naming this model's exports used last time, when this call leaves them out (ExportDefaults).
@@ -426,6 +497,15 @@ public sealed class ExportPdfTool : IRevitTool
         ExportDefaults.Remember(model, new Dictionary<string, string?> { ["pdf_setup"] = args.OptString("pdf_setup"), ["name_pattern"] = patternGiven });
         var defaultsNote = usedDefaults.Count == 0 ? null
             : $"Used this model's export settings from last time: {string.Join(", ", usedDefaults)}. Say so in a line; pass other values to change them.";
+        return new PdfPlan(folder, ids, options, pattern, defaultsNote);
+    }
+
+    /// <summary>The export itself, with no issue check: the ribbon (after its own check), the tests and other tools' exports.</summary>
+    internal static ToolResult Export(UIApplication app, ToolArgs args)
+    {
+        var doc = app.ActiveUIDocument.Document;
+        var plan = Plan(doc, args);
+        var (folder, ids, options, pattern, defaultsNote) = (plan.Folder, plan.Ids, plan.Options, plan.Pattern, plan.DefaultsNote);
         if (pattern is not null)
         {
             ExportNames.RequireUnique(doc, ids, pattern);
@@ -449,8 +529,17 @@ public sealed class ExportPdfTool : IRevitTool
             return ToolResult.Ok(new { folder, exported = ids.Count, naming, issueCheck = CheckPrintNote(args), defaults = defaultsNote });
         }
         // Revit only says "failed" when it can't write the file; the usual cause is the same PDF open in a viewer.
-        var combined = options.Combine ? Path.Combine(folder, options.FileName + ".pdf") : null;
+        var combined = plan.Combined;
         if (combined is not null && FileInUse.Why(combined) is { } locked) return ToolResult.Error(locked);
+        // Several sheets into one file: one by one and joined, as the chat does (here all in this one call).
+        if (SheetBySheet.Wanted(args, ids.Count))
+        {
+            using var steps = SheetBySheet.Start(doc, plan);
+            if (steps.Refusal is { } refused) return ToolResult.Error(refused);
+            for (var i = 0; i < steps.Count; i++)
+                if (steps.One(doc, i) is { IsError: true } failed) return failed;
+            return steps.Join(CheckPrintNote(args));
+        }
         var exportStarted = DateTime.UtcNow;
         var ok = doc.Export(folder, ids, options);
         if (ok) return ToolResult.Ok(new { folder, exported = ids.Count, file = combined, issueCheck = CheckPrintNote(args), defaults = defaultsNote });
@@ -459,6 +548,138 @@ public sealed class ExportPdfTool : IRevitTool
             : FileInUse.Describe(Directory.GetFiles(folder, "*.pdf").Where(f => File.GetLastWriteTimeUtc(f) < exportStarted && FileInUse.Why(f) is not null).ToList());
         return ToolResult.Error(held ?? "Revit reported the PDF export failed. Check that the folder can be written to and that no PDF of " +
                                          "the same name is open in a PDF viewer, or pass another file_name or folder, then try again.");
+    }
+}
+
+/// <summary>
+/// Several sheets into one PDF without Revit's combined export, which gets slower with every page it has written (in a
+/// 70-sheet set: 2 s for sheet 1, 20 s for sheet 10, 66 s for sheet 30, over an hour in all). Each sheet is
+/// exported on its own into a scratch folder (<see cref="One"/>, one Revit API call each when the caller can), and the
+/// pages are then copied into the one file in order with PDFium (<see cref="Join"/>), off Revit's thread.
+/// </summary>
+internal sealed class SheetBySheet : IDisposable
+{
+    private readonly ExportPdfTool.PdfPlan _plan;
+    private readonly string _scratch;
+    private readonly string _model;
+    private readonly string[] _files;
+
+    /// <summary>Why nothing can be exported (the target is open in a viewer), or null.</summary>
+    public string? Refusal { get; private init; }
+
+    public int Count => _plan.Ids.Count;
+
+    private SheetBySheet(Document doc, ExportPdfTool.PdfPlan plan)
+    {
+        _plan = plan;
+        _model = Key(doc);
+        _scratch = Path.Combine(Path.GetTempPath(), "SketchProMax", "pdf-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+        _files = new string[plan.Ids.Count];
+    }
+
+    /// <summary>
+    /// True when this call's export goes sheet by sheet: two or more views into one combined file (no name_pattern).
+    /// </summary>
+    public static bool Wanted(ToolArgs args, int views) =>
+        views > 1 && args.OptBool("combine", true) && args.OptString("name_pattern") is null;
+
+    /// <summary>On Revit's thread: checks the target can be written and makes the scratch folder.</summary>
+    public static SheetBySheet Start(Document doc, ExportPdfTool.PdfPlan plan)
+    {
+        var target = plan.Combined ?? throw new InvalidOperationException("Sheet by sheet export needs one combined file.");
+        var missing = plan.Ids.Where(id => doc.GetElement(id) is not View).Select(id => id.Value).ToList();
+        if (missing.Count > 0) throw new ArgumentException($"{string.Join(", ", missing.Take(10))} {(missing.Count == 1 ? "is" : "are")} not a view or sheet.");
+        var steps = new SheetBySheet(doc, plan) { Refusal = FileInUse.Why(target) };
+        Directory.CreateDirectory(plan.Folder);
+        Directory.CreateDirectory(steps._scratch);
+        return steps;
+    }
+
+    private static string Key(Document doc) => string.IsNullOrEmpty(doc.PathName) ? doc.Title : doc.PathName;
+
+    /// <summary>On Revit's thread: exports view <paramref name="index"/> on its own into the scratch folder.</summary>
+    public ToolResult One(Document? doc, int index)
+    {
+        if (doc is null || Key(doc) != _model)
+            return ToolResult.Error($"Another model is active in Revit now, so the export stopped after {index} of {Count} sheet(s); no PDF was written. Switch back to the model and ask again.");
+        var id = _plan.Ids[index];
+        var view = doc.GetElement(id) as View ?? throw new InvalidOperationException($"View or sheet {id.Value} was deleted during the export.");
+        var name = (index + 1).ToString("D4");
+        var options = _plan.Options;
+        options.Combine = true;
+        options.FileName = name;
+        var started = DateTime.UtcNow;
+        if (!doc.Export(_scratch, [id], options))
+            return ToolResult.Error($"Revit couldn't export '{(view is ViewSheet s ? s.SheetNumber + " - " + s.Name : view.Name)}' to PDF, so no PDF was written. Try again, or leave that sheet out.");
+        var file = Path.Combine(_scratch, name + ".pdf");
+        if (!File.Exists(file))
+            file = new DirectoryInfo(_scratch).GetFiles("*.pdf").Where(f => f.LastWriteTimeUtc >= started.AddSeconds(-2) && !_files.Contains(f.FullName, StringComparer.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault()
+                ?? throw new IOException($"Revit said it exported '{view.Name}' but no PDF appeared in {_scratch}.");
+        _files[index] = file;
+        return ToolResult.Ok(new { exported = index + 1 });
+    }
+
+    /// <summary>
+    /// Off Revit's thread: copies every sheet's pages, in order, into the one PDF. When that can't be done the sheets'
+    /// PDFs are kept in a folder beside it, so nothing exported is lost.
+    /// </summary>
+    public ToolResult Join(string? checkPrintNote)
+    {
+        var target = _plan.Combined!;
+        if (FileInUse.Why(target) is { } locked) return Keep(locked);
+        try
+        {
+            var pages = PdfEngine.Run(() =>
+            {
+                var docs = new List<PdfEngine.Doc>();
+                try
+                {
+                    var outs = new List<PdfEngine.Out>();
+                    foreach (var f in _files)
+                    {
+                        var d = PdfEngine.Doc.Open(f);
+                        docs.Add(d);
+                        for (var p = 0; p < d.Pages; p++) outs.Add(new PdfEngine.Out(d, p, 0));
+                    }
+                    PdfEngine.Write(outs, target);
+                    return outs.Count;
+                }
+                finally { foreach (var d in docs) d.Dispose(); }
+            });
+            return ToolResult.Ok(new
+            {
+                folder = _plan.Folder, exported = Count, pages, file = target, how = "sheet by sheet, joined into one PDF",
+                issueCheck = checkPrintNote, defaults = _plan.DefaultsNote,
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return Keep($"The sheets were exported but couldn't be joined into one PDF ({ex.Message}).");
+        }
+    }
+
+    /// <summary>Moves the sheets' PDFs next to the target, named by order, and says where they are.</summary>
+    private ToolResult Keep(string why)
+    {
+        var folder = Path.Combine(_plan.Folder, _plan.Options.FileName + " (sheets)");
+        try
+        {
+            Directory.CreateDirectory(folder);
+            for (var i = 0; i < _files.Length; i++)
+                if (_files[i] is { } f && File.Exists(f)) File.Copy(f, Path.Combine(folder, $"{i + 1:D3}.pdf"), true);
+            return ToolResult.Error($"{why} Each sheet's PDF is in '{folder}', in order. Pass another file_name, or close the PDF in the viewer, and ask again.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ToolResult.Error($"{why} The sheets' PDFs couldn't be kept either ({ex.Message}).");
+        }
+    }
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_scratch)) Directory.Delete(_scratch, true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }
 

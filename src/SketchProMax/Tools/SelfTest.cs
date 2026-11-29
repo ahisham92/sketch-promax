@@ -1348,6 +1348,13 @@ internal static partial class SelfTest
         // #39: export_pdf looks a saved View/Sheet Set up by name, and one that isn't there is named with the saved ones.
         new("export_pdf", c => new { sheet_set = "Self-test set that isn't there", folder = c.Temp, file_name = "set", check_print = true })
             { Heavy = true, Bug = 39, ExpectError = "No View/Sheet Set is called" },
+        // #140: several views into one PDF go out one by one and are joined (Revit's own combined export slows each page).
+        new("export_pdf", c => new { view_ids = new[] { c.PlanId, c.Sheet?.Id.Value ?? c.PlanId }, folder = c.Temp, file_name = "sheet by sheet", check_print = true })
+        {
+            Heavy = true, Bug = 140,
+            Expect = r => r.GetRawText().IndexOf("sheet by sheet, joined", StringComparison.Ordinal) < 0 ? "the views were not exported one by one and joined"
+                : r.TryGetProperty("pages", out var pages) && pages.GetInt32() >= 2 ? null : "the joined PDF has fewer pages than the views given",
+        },
         // Workshared: target copy is refused with the reason; not workshared: the copy is made, changed, saved and closed.
         new("ve_apply", c => new
         {

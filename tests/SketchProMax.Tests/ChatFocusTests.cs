@@ -153,8 +153,15 @@ internal static class ChatFocusTests
         check("notes (bug 116): a note is saved while Revit is busy, by the bridge, not refused",
             Read("src/SketchProMax/Bridge/BridgeServer.cs").Contains("if (name == \"memory_note\" && (Jobs.Running is not null || _dispatcher.IsRunning)) return MemoryNoteTool.Answer(")
             && Read("src/SketchProMax/Tools/MemoryTools.cs").Contains("internal static ToolResult Answer(ToolArgs args)"), "");
-        check("sheets (bug 126): no issue or review print, and no 'ready', before every sheet was looked at as a drawing",
-            Read("src/SketchProMax/Chat/ClaudeCli.cs").Contains("Never export sheets for an issue or a review print, and never say the drawings are ready for submission, until"), "");
+        check("sheets (bug 126): no issue or submission, and no 'ready', before every sheet was looked at as a drawing (an internal review print is a plain print, bug 140)",
+            Read("src/SketchProMax/Chat/ClaudeCli.cs").Contains("Never export sheets for an issue or a submission, and never say the drawings are ready for submission, until"), "");
+        check("print (bug 140): a plain print to PDF goes straight out with check_print, no issue check or questions first",
+            Read("src/SketchProMax/Chat/ClaudeCli.cs").Contains("A plain print is not an issue:")
+            && Read("src/SketchProMax/Chat/ClaudeCli.cs").Contains("Call export_pdf once, straight away, with check_print true"), "");
+        check("print (bug 140): several sheets into one PDF are exported one by one and joined, each its own Revit call",
+            Read("src/SketchProMax/Tools/SheetTools.cs").Contains("internal sealed class SheetBySheet")
+            && Read("src/SketchProMax/Tools/SheetTools.cs").Contains("if (SheetBySheet.Wanted(args, ids.Count)) return await ExportInSteps(Stopping, args)")
+            && Read("src/SketchProMax/Tools/SheetTools.cs").Contains("job.Continuation = Stepped(job, chat, args);"), "");
         check("jobs (bug 126): a job checks its own work, sheets as drawings, the way its check will before it reports",
             Read("src/SketchProMax/Chat/ClaudeCli.cs").Contains("Get it right the first time: before you report, check your own work exactly as the teammate will."), "");
         check("job (bug 127): new job sessions get the kept code for their kind of work with their task",
