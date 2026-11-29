@@ -77,6 +77,30 @@ internal static class ChatStore
         return New(key, title);
     }
 
+    /// <summary>
+    /// The items a chat keeps when it has more than <paramref name="max"/>: the oldest are dropped, but never the user's own
+    /// messages (bug 141, 29 Nov 2026: a long design request was dropped from its chat after 300 items, so nothing could show
+    /// later what had been asked; the user's words are small, the tool lines are not). Also how many dropped items sat
+    /// before <paramref name="recallCount"/> (the items the chat's summary already covers).
+    /// </summary>
+    internal static (List<ChatItem> Kept, int RemovedBeforeRecall) Trim(List<ChatItem> items, int max, int recallCount)
+    {
+        var extra = items.Count - max;
+        if (extra <= 0) return (items.ToList(), 0);
+        var drop = new bool[items.Count];
+        var removedBeforeRecall = 0;
+        for (var i = 0; i < items.Count && extra > 0; i++)
+        {
+            if (items[i].Kind == "user") continue;
+            drop[i] = true;
+            extra--;
+            if (i < recallCount) removedBeforeRecall++;
+        }
+        var kept = new List<ChatItem>(items.Count);
+        for (var i = 0; i < items.Count; i++) if (!drop[i]) kept.Add(items[i]);
+        return (kept, removedBeforeRecall);
+    }
+
     /// <summary>The chat saved in <paramref name="file"/>, or null when it can't be read.</summary>
     public static Conversation? Read(string file)
     {
@@ -125,9 +149,11 @@ internal static class ChatStore
         {
             if (conversation.Items.Count > MaxItems)
             {
-                var removed = conversation.Items.Count - MaxItems;
-                conversation.Items.RemoveRange(0, removed);
-                conversation.RecallCount = Math.Max(0, conversation.RecallCount - removed);
+                var (kept, removedBeforeRecall) = Trim(conversation.Items, MaxItems, conversation.RecallCount);
+                // In place: the pane holds this list.
+                conversation.Items.Clear();
+                conversation.Items.AddRange(kept);
+                conversation.RecallCount = Math.Max(0, conversation.RecallCount - removedBeforeRecall);
             }
             var items = JsonSerializer.Serialize(conversation.Items);
             var dirty = items != conversation.SavedItems;

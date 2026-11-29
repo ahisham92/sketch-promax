@@ -240,14 +240,20 @@ internal static class ChatRecall
     /// </summary>
     public static (string Summary, List<string> Requests, List<string> Steps) Details(Conversation conv, int maxSteps = 60)
     {
-        var requests = conv.Items.Where(i => i.Kind == "user" && i.Text.Trim().Length > 0).Select(i => Cap(OneLine(i.Text), 400)).ToList();
+        // The first request is the chat's main ask and goes in long (bug 141: a design request cut at 400 characters lost
+        // what each sheet had to show); the later ones are mostly short replies.
+        var requests = conv.Items.Where(i => i.Kind == "user" && i.Text.Trim().Length > 0)
+            .Select((i, n) => Cap(OneLine(i.Text), n == 0 ? FirstRequestMax : 400)).ToList();
         var steps = conv.Items.Where(i => i.Kind == "tool")
             .Select(i => i.Name + (i.Input.Length > 0 ? " " + Cap(OneLine(i.Input), 500) : i.Text.Length > 0 ? " (" + Cap(OneLine(i.Text), 300) + ")" : "") + (i.State == "failed" ? " - failed" : ""))
             .ToList();
-        if (requests.Count > 30) requests = requests.Skip(requests.Count - 30).ToList();
+        if (requests.Count > 30) requests = requests.Take(1).Concat(requests.Skip(requests.Count - 29)).ToList();
         if (steps.Count > maxSteps) steps = steps.Skip(steps.Count - maxSteps).ToList();
         return (conv.Recall, requests, steps);
     }
+
+    /// <summary>How much of a chat's first request <see cref="Details"/> keeps.</summary>
+    internal const int FirstRequestMax = 4000;
 
     private static bool Has(string text, string word) => text.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0;
 

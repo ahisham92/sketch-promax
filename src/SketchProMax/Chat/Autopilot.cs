@@ -131,6 +131,21 @@ internal static class Autopilot
         "the goal, as a senior engineer would. End with \"" + QuestionsHeading + "\": everything you need from the user, in " +
         "one numbered list, each with the answer you will assume if they don't reply. Ask nothing later.";
 
+    /// <summary>
+    /// The goal once the user wrote <paramref name="text"/> while the run is planned or waits for approval: their words are
+    /// added to it, never put in its place. Bug 141 (29 Nov 2026): the coordinator asked questions while planning, the
+    /// user's numbered answers replaced the goal, and the whole request (a detailed design package, what each sheet must
+    /// show) was gone from every prompt, job and check of a 13-day run; only "1- Project number ... 15. no save" was left.
+    /// </summary>
+    public static string AddToGoal(AutopilotRun run, string text)
+    {
+        text = text.Trim();
+        var goal = run.Goal.Trim();
+        if (goal.Length == 0) return text;
+        if (text.Length == 0 || goal.EndsWith(text, StringComparison.Ordinal)) return goal;
+        return goal + (run.State == AutopilotRun.Approval ? "\nChange from the user: " : "\nMore from the user (answers and details): ") + text;
+    }
+
     /// <summary>The reading jobs reported while the plan is made: plan once they all have.</summary>
     public static string PlanReports(int stillOpen) =>
         stillOpen > 0

@@ -175,7 +175,11 @@ internal static class JobReview
         $"{DoneWord}: never ask for the stricter way the task itself let go, and never ask for two things that can't both hold.\n" +
         "7. Where the user said exactly, follow, match or flush, the tolerance is 1 mm: a part 2 mm or more off is NOT DONE, even when a " +
         "tolerance from another rule (the clash tolerance) would allow it. A tolerance belongs only to the rule that gives it.\n" +
-        "8. Don't change the model: changes are refused for a check.\n\n" +
+        "8. Every value or rule the user gave in their own words above (a number, spacing, size, scale, name, code) is a part too: " +
+        "read it on the model and on the sheets. A sheet showing another value (15 m where they said 16 m), or a clause of a " +
+        "document they gave as the rule that isn't applied, is NOT DONE, even when the task turned their value into a limit " +
+        "(\"16 m maximum\") or another rule (a code limit, another project) suggests something else: their word wins (bug 141).\n" +
+        "9. Don't change the model: changes are refused for a check.\n\n" +
         $"Answer with the list, one line per part: \"<n>. <the part>: {DoneWord}\" with what you read, or \"<n>. <the part>: {NotDoneWord} - " +
         "<what is missing or wrong, and where>\". A part you could not check is NOT DONE with the reason.\n" +
         $"A part that is not the job's to finish is \"<n>. <the part>: {WaitingWord} - <why>\": it needs the user's decision or yes that " +

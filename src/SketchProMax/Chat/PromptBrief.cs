@@ -216,7 +216,11 @@ internal static class PromptBriefs
              load ...), "multi_step" when it needs several steps but changes nothing, "read_only" for a question or a
              report, "unsure" when you can't tell.
            - brief: the request rewritten as a precise instruction for the assistant that will do it, using the exact names,
-             counts and units from the model. Write {q1} where the answer to question q1 goes.
+             counts and units from the model. Write {q1} where the answer to question q1 goes. Keep every value, name and
+             rule the user gave exactly (a spacing stays that spacing, never a maximum). Add no limit they didn't give
+             ("change only ...", "keep every annotation as it is"): a part you think should stay as it is goes under
+             assumptions. When they attach a document as the rule (work instruction, standard, specification), the brief
+             says to apply each of its clauses that touch the work, not only its example.
            - scope: what is in scope, each with exact names and counts (levels, types, views, sheets, element counts).
            - tools: the Sketch ProMax tool names you expect to be used.
            - assumptions: every assumption you made, one short line each.

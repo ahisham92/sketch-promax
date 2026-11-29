@@ -233,7 +233,7 @@ internal sealed partial class ChatPane
             return false;
         }
         if (Run is not { State: AutopilotRun.Planning or AutopilotRun.Approval } run || text.Length == 0) return false;
-        run.Goal = run.State == AutopilotRun.Approval && run.Goal.Length > 0 ? run.Goal + "\nChange from the user: " + text : text;
+        run.Goal = Autopilot.AddToGoal(run, text);
         run.State = AutopilotRun.Planning;
         Save();
         ShowAutopilot();
