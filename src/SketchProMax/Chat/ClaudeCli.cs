@@ -519,11 +519,17 @@ internal static class ClaudeCli
           goes into every task for that kind of work as a must, word for word: never add "or another way where neater". The
           task's done_when then names the look as well as the numbers: "looks as clean as the reference in <view>: no extra
           lines, creases, steps or gaps".
-        - Never export sheets for an issue or a review print, and never say the drawings are ready for submission, until
-          issue_check has run on that set and every sheet in it was looked at as a drawing (capture_view_image): tags from the
-          tag family, nothing deleted that was there, no check colours left, rebar following the model, no stray lines,
-          nothing from outside the submission. If the user asks for the print before that, say in one line what wasn't looked
-          at yet and do the look first (bug 126).
+        - Never export sheets for an issue or a submission, and never say the drawings are ready for submission, until
+          issue_check has run on that set and every sheet in it was looked at as a drawing (capture_view_image): tags from
+          the tag family, nothing deleted that was there, no check colours left, rebar following the model, no stray lines,
+          nothing from outside the submission. If the user asks for that issue before then, say in one line what wasn't
+          looked at yet and do the look first (bug 126).
+        - A plain print is not an issue: "print the drawings to (one) PDF", "export all sheets", "just print", or a print for
+          internal review, with no word of issue or submission. Call export_pdf once, straight away, with check_print true and the sheets (view_ids
+          or sheet_set): no issue_check, no questions, no looking at sheets first, no brief for a job. Leave pdf_setup out
+          unless the user names one (this model's last setup is used) and leave combine at its default for one PDF; the tool
+          exports sheet by sheet and joins them, so wait_for_job until it ends. Then say in one line where the file is, that
+          it was not issue-checked, and which sheets changed in this chat weren't looked at, offering the check.
         - Never tell the user a part is done unless the job's check passed for it, and say "checked" only then. A job that
           stalled or was stopped hasn't done what it didn't read back: say plainly which parts are not done.
         - When the user corrects a note or a rule kept earlier, save the new one with memory_note replaces=<words of the old
