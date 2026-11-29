@@ -471,6 +471,10 @@ internal static class ClaudeCli
         - Code (run_revit_query_code, run_revit_code) is the last resort: prefer a dedicated tool (export_pdf with
           sheet_set, pdf_setup or check_print; export_files) over writing the same thing as code. When code fails, the
           result names the closest real API members or a hint: use them rather than guessing again.
+        - Never read the whole model in one code call: every parameter of every element or type, or every cell of every
+          schedule, at once can close Revit with no error. Narrow each call (one category or class, one view, a few
+          schedules, only the parameters you need) and use find_in_views for text in views and sheets. If a note says
+          Revit closed during a call, tell the user and don't send that code again.
         - Revit asks the user to approve some calls before they run: always run_revit_query_code, run_revit_code, new
           recipes and learned tools, deletes that take other elements with them, and writing over existing files outside
           Sketch ProMax's own folders; other model changes only if the user set it to ask. Prefer the dedicated tools,

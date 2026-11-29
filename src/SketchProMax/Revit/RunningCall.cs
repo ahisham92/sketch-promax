@@ -36,6 +36,8 @@ internal static class RunningCall
         public string Model { get; set; } = "";
         public string Version { get; set; } = "";
         public string Arguments { get; set; } = "";
+        /// <summary>The key of a code call's whole code (<see cref="CrashedCode.Key"/>), so the same code is known after a crash; "" for other calls.</summary>
+        public string CodeKey { get; set; } = "";
     }
 
     private static string Folder => FolderOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SketchProMax", "logs");
@@ -55,6 +57,7 @@ internal static class RunningCall
         {
             Time = DateTime.Now.ToString("s"), Where = where, Tool = tool, Model = model ?? "", Version = Version,
             Arguments = arguments.Length > MaxArgs ? arguments.Substring(0, MaxArgs) + "…" : arguments,
+            CodeKey = CrashedCode.IsCodeTool(tool) && CrashedCode.CodeOf(args) is { Length: > 0 } code ? CrashedCode.Key(code) : "",
         };
         lock (Gate)
         {
@@ -102,12 +105,12 @@ internal static class RunningCall
     /// The calls earlier Revit sessions closed during: the files of processes that are no longer a running Revit, each
     /// as one line for the activity log (their files are removed). Never this process's own.
     /// </summary>
-    public static List<string> Recover() => Recover(Pid, IsRevitRunning);
+    public static List<string> Recover() => Recover(Pid, IsRevitRunning, CrashedCode.Remember);
 
     /// <summary>What <see cref="Recover"/> found, by process id: the field test's interrupted report names the call too.</summary>
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> Recovered = new();
 
-    internal static List<string> Recover(int self, Func<int, bool> alive)
+    internal static List<string> Recover(int self, Func<int, bool> alive, Action<Entry>? remember = null)
     {
         var lines = new List<string>();
         string[] files;
@@ -124,6 +127,8 @@ internal static class RunningCall
                 {
                     lines.Add(Describe(entry));
                     Recovered[pid] = Describe(entry);
+                    // The chat hears of it, and the same code is refused from now on (bug 139); not for a test's file.
+                    remember?.Invoke(entry);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }

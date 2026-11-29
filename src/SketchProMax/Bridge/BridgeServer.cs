@@ -516,6 +516,10 @@ public sealed class BridgeServer
                 // Whether to ask first (Approvals, ApprovalPolicy): risky calls and the always-asked ones always; normal
                 // changes per the approval level, unless the task is approved or the user said not to ask about the tool
                 // again. From the chat this dialog is the only prompt the user sees (Claude Code runs there without its own).
+                // Before anyone is asked to approve it: code that closed Revit before is refused, and a whole-model scan is held once to be split (bug 139).
+                var code = CrashedCode.CodeOf(args);
+                if (CrashedCode.Refusal(tool.Name, code) is { } refused) return Ended(ToolResult.Error(refused));
+                if (CrashedCode.WholeModelScan(tool.Name, code) is { } split) return Ended(ToolResult.Error(split));
                 var decision = Approvals.Decide(app, tool, args, fromChat, chat);
                 // A tool with its own approval dialog (the package plan, each redline) asks a normal change there instead.
                 var askHere = decision.Ask && !(decision.CanSilence && Approvals.OwnDialog(tool.Name));
@@ -535,6 +539,8 @@ public sealed class BridgeServer
                 }
                 finally { RunningCall.End(); }
                 result = Revit.AutoSync.Noted(result);
+                // Revit closed during a call before this start: the chat hears it once, with its next answer (bug 139).
+                if (CrashedCode.TakeNote() is { } closed) result = result with { Text = "Sketch ProMax: " + closed + "\n\n" + result.Text };
                 ActivityLog.Write(app.ActiveUIDocument?.Document?.Title ?? "", tool, args, result);
                 // Changes that worked, with their whole arguments, so redo_steps can do the work again after a crash.
                 if (tool.ModifiesModel && !result.IsError)

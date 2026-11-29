@@ -166,6 +166,7 @@ ConnectionWatchTests.Run((name, ok, detail) => Check(name, ok, detail));
 SpeedTests.Run((name, ok, detail) => Check(name, ok, detail));
 TwoModelTests.Run((name, ok, detail) => Check(name, ok, detail));
 RunningCallTests.Run((name, ok, detail) => Check(name, ok, detail));
+CrashedCodeTests.Run((name, ok, detail) => Check(name, ok, detail));
 FreezeTests.Run((name, ok, detail) => Check(name, ok, detail));
 RevitTimeTests.Run((name, ok, detail) => Check(name, ok, detail));
 ScriptHintTests.Run((name, ok, detail) => Check(name, ok, detail));
