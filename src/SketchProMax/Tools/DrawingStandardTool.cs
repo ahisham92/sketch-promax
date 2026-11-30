@@ -22,7 +22,7 @@ public sealed class DrawingStandardTool : IRevitTool
         "action=learn reads the views you name (view_ids, sheet_numbers, sheet_set, or name_contains; else the active view or sheet) and keeps, " +
         "for each kind of view (plan, section, elevation, detail): the scales and view templates, the tag type and leader each category gets and how much " +
         "of it is tagged, and the dimension, text and spot level types. add=true adds to what was learned before (default: start again). " +
-        "action=show gives the standard this model uses. action=check compares views (same ways to name them) with it and lists what differs, each with " +
+        "action=show gives the standard this model uses (none learned: the office standard built into Sketch ProMax, used without asking). action=check compares views (same ways to name them) with it and lists what differs, each with " +
         "the fix, and names an issued example view of the same kind to compare with by eye (capture_view_image of both). action=use makes this model " +
         "use a standard learned in another model (name), for example a documentation model's. Reads only; nothing in the model changes. " +
         "Annotate with the standard's types (tag_elements_in_view takes them by itself), then check every view before saying it is done.";
@@ -51,8 +51,10 @@ public sealed class DrawingStandardTool : IRevitTool
 
         if (action == "show")
         {
-            if (DrawingStandard.For(all, model, name) is not { } shown) return ToolResult.Error(None(all, name));
-            return ToolResult.Ok(DrawingStandard.Summary(shown));
+            if (DrawingStandard.For(all, model, name) is { } shown) return ToolResult.Ok(DrawingStandard.Summary(shown));
+            // Nothing learned for this model: the office standard built into Sketch ProMax applies, with no question (bug 143).
+            if (string.IsNullOrEmpty(name)) return ToolResult.Ok(new { standard = "built in", built_in = HouseStyle.Summary(HouseStyle.BuiltIn()), note = BuiltInNote });
+            return ToolResult.Error(None(all, name));
         }
         if (action == "use")
         {
@@ -152,8 +154,12 @@ public sealed class DrawingStandardTool : IRevitTool
 
     private static string None(Dictionary<string, DrawingStandard.Standard> all, string? name) =>
         !string.IsNullOrEmpty(name) ? $"There is no drawing standard named '{name}'. Learned: {(all.Count == 0 ? "none" : string.Join(", ", all.Keys))}."
-        : all.Count == 0 ? "No drawing standard is learned yet. Ask the user which issued sheets or views are the reference (for example the berths already submitted), then call drawing_standard action=learn with them."
-        : "This model has no drawing standard yet. Learned in other models: " + string.Join(", ", all.Keys) + ". Use one (action=use, name) or learn one from this model's issued views (action=learn).";
+        : BuiltInNote;
+
+    /// <summary>What the chat does when no standard was learned for the model: the built-in one, never a question (bug 143).</summary>
+    internal const string BuiltInNote = "No standard was learned for this model, so the office drawing standard built into Sketch ProMax applies: " +
+        "text Arial 2.5 mm, red dimensions with diagonal ticks, the part colours and hatches listed. Use it without asking the user which sheets " +
+        "to learn from: match_drawing_format action=apply on the views, then action=check. Learn from sheets (action=learn) only when the user names them.";
 
     /// <summary>The tag type and leader the model's standard gives a category in this view; null when it has none or the type isn't loaded here.</summary>
     internal static (FamilySymbol Type, bool Leader)? Preferred(Document doc, View view, string category)

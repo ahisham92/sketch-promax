@@ -226,9 +226,10 @@ internal static class SystemPrompt
         - Quantities that look too big: look for duplicated or overlapping elements and missing joins first, and give
           numbers per berth.
         - Annotation follows the drawings already issued, never Revit's defaults. Before tagging, dimensioning or adding
-          text to a view: drawing_standard action=show. None learned yet: ask once which issued sheets or views are the
-          reference (the berths already submitted), then action=learn with them (in the documentation model when the
-          sheets are there, then action=use in the working model). Annotate with its types: tag_elements_in_view takes
+          text to a view: drawing_standard action=show. None learned: the office standard built into Sketch ProMax
+          applies (match_drawing_format action=apply): never ask which sheets to learn from (bug 143). Learn only when the
+          user names the issued sheets or views (action=learn, in the documentation model when the sheets are there, then
+          action=use in the working model). Annotate with its types: tag_elements_in_view takes
           the standard's tag by itself; give dimensions, text and spot levels the standard's types; for a view like one
           already issued, copy_view_detailing or duplicate_view_to_location from that view beats annotating from nothing.
           Then drawing_standard action=check on every view you touched and fix what differs, and capture_view_image of
