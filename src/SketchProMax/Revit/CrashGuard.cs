@@ -36,7 +36,7 @@ internal static class CrashGuard
     {
         try
         {
-            if (!Bugs.BugReport.Ours(e.Exception)) return;
+            if (!Bugs.BugReport.Ours(e.Exception) && !WrongThread(e.Exception)) return;
             e.Handled = true;
             // One line per few seconds: a handler failing on every redraw doesn't fill the log.
             if (unchecked(Environment.TickCount - _lastUiLog) < 5000) return;
@@ -62,6 +62,20 @@ internal static class CrashGuard
             Tools.FieldTest.NoteFatal(line);
         }
         catch (Exception) { }
+    }
+
+    /// <summary>
+    /// WPF's "The calling thread cannot access this object because a different thread owns it": an object made on one
+    /// of Sketch ProMax's own window threads (Rescue, task window) reaching Revit's thread. It is thrown from WPF's
+    /// layout or render pass, with no Sketch ProMax frame on the stack, so <see cref="Bugs.BugReport.Ours"/> misses it,
+    /// and unhandled it closes Revit with a fatal error (bug 144, 30 Nov 2026). Revit's own code doesn't make WPF
+    /// objects on other threads, so it is caught as ours.
+    /// </summary>
+    internal static bool WrongThread(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+            if (e is InvalidOperationException && (e.StackTrace ?? "").IndexOf("VerifyAccess", StringComparison.Ordinal) >= 0) return true;
+        return false;
     }
 
     private static string Describe(Exception ex)

@@ -42,4 +42,40 @@ internal static partial class FieldTest
             ? Pass($"tray icon up; Revit now: {FreezeCause.Verdict(a)} ({FreezeCause.Figures(a)})")
             : Fail("the readout has no figures: Revit's memory and processor time couldn't be read");
     }
+
+    /// <summary>
+    /// Bug 144: the Rescue and task windows' colours, made on a thread of their own, never become Revit's thread's
+    /// colours. A palette made on another thread is all frozen copies, the SDK's own palette belongs to Revit's thread
+    /// only, and the palette a pane gets is frozen. Revit's thread.
+    /// </summary>
+    private static (string, string) RescueThreads(UIApplication app)
+    {
+        static int NotFrozen(System.Windows.ResourceDictionary d) =>
+            d.Values.Cast<object>().Count(v => v is System.Windows.Threading.DispatcherObject o && o.Dispatcher is not null);
+        var dark = UI.Brand.IsDark;
+        int other = -1, otherCount = 0;
+        string? error = null;
+        var thread = new Thread(() =>
+        {
+            try { var d = UI.Brand.Palette(dark); other = NotFrozen(d); otherCount = d.Count; }
+            catch (Exception ex) { error = ex.GetType().Name + ": " + ex.Message; }
+        }) { IsBackground = true, Name = "Sketch ProMax field test palette" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromSeconds(20))) return Fail("a palette on a thread of its own took over 20 s");
+        if (error is not null) return Fail("a palette on a thread of its own failed: " + error);
+        if (other != 0) return Fail($"{other} of {otherCount} colours made on a thread of its own aren't frozen copies: Revit's panes would fail with them");
+        var foreign = 0;
+        foreach (var theme in new[] { CDT.Wpf.AppTheme.Light, CDT.Wpf.AppTheme.Dark })
+            if (UI.CdtTheme.Styles is not null)
+                foreach (System.Collections.DictionaryEntry e in CDT.Wpf.ThemeManager.GetPalette(theme, CDT.Wpf.ThemeBrand.Cdt))
+                    if (e.Value is System.Windows.Threading.DispatcherObject o && !o.CheckAccess()) foreign++;
+        if (foreign > 0) return Fail($"{foreign} of the SDK's palette colours belong to another thread: the chat tab would fail (bug 144)");
+        var pane = new System.Windows.ResourceDictionary();
+        UI.CdtTheme.WritePalette(pane, dark);
+        var loose = NotFrozen(pane);
+        return loose == 0
+            ? Pass($"a window on its own thread got {otherCount} frozen colours; the SDK palette is Revit's thread's; a pane got {pane.Count} frozen SDK colours")
+            : Fail($"{loose} of the SDK colours a pane gets aren't frozen copies");
+    }
 }
