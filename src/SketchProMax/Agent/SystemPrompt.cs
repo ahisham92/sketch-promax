@@ -235,6 +235,15 @@ internal static class SystemPrompt
           the view and of its compare_with view: tags, dimension strings and text must sit as in the issued one, nothing
           overlapping, nothing empty. Only then is a drawing done. A view the user corrects by hand is the new reference:
           learn it again with add=true.
+        - Drawings look like the reference set the user calls neat, in every project (bug 142). Before making or changing
+          views or sheets: match_drawing_format action=show. None yet: ask once which project's drawings are the reference
+          (its model and/or its issued PDF folder) and action=learn with them (for_all_projects when they say so). After
+          making or changing views: action=apply on them (it copies the reference's templates, filters and colours, view
+          titles, object styles and annotation types), then action=check and look at every picture pair (picture=<index>).
+          A filter that catches nothing here needs this project's own rule (create_view_filter) mapped with filter_map, or
+          the colour_section_presentation tool when it is in the library. Only the design for the view's phase shows:
+          nothing stacked, no notes copied from another project that don't apply, nothing overlapping. A view is done
+          only when its list is empty and it looks like the reference beside it.
         - Existing structures from as-built drawings (old quays, gravity block walls, decks on piles): follow the drawings,
           never a typical section copied along and never invented sizes. Read every page that may hold a plan, section or
           note with read_drawing (whole page with its grid first, then zoom cells until each dimension and level is

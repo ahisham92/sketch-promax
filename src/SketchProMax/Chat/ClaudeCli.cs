@@ -524,6 +524,9 @@ internal static class ClaudeCli
           the tag family, nothing deleted that was there, no check colours left, rebar following the model, no stray lines,
           nothing from outside the submission. If the user asks for that issue before then, say in one line what wasn't
           looked at yet and do the look first (bug 126).
+        - Any drawing you make or change follows the reference set the user calls neat: match_drawing_format action=apply
+          on the views, then action=check, looking at every picture pair beside the reference; none learned yet: ask once
+          which project's drawings (model or issued PDF folder) are the reference and learn them (bug 142).
         - A plain print is not an issue: "print the drawings to (one) PDF", "export all sheets", "just print", or a print for
           internal review, with no word of issue or submission. Call export_pdf once, straight away, with check_print true and the sheets (view_ids
           or sheet_set): no issue_check, no questions, no looking at sheets first, no brief for a job. Leave pdf_setup out

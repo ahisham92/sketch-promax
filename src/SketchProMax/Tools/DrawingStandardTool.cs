@@ -199,7 +199,7 @@ public sealed class DrawingStandardTool : IRevitTool
     };
 
     /// <summary>The views the call names (sheets stand for the views on them), and how to say it.</summary>
-    private static (List<View> Views, string Asked) Views(Document doc, ToolArgs args)
+    internal static (List<View> Views, string Asked) Views(Document doc, ToolArgs args)
     {
         var found = new List<View>();
         var seen = new HashSet<long>();
@@ -252,7 +252,7 @@ public sealed class DrawingStandardTool : IRevitTool
     }
 
     /// <summary>What one view holds. With a <paramref name="standard"/>, the categories it tags are counted too, tagged here or not.</summary>
-    private static DrawingStandard.ViewFacts Read(Document doc, View view, DrawingStandard.Standard? standard)
+    internal static DrawingStandard.ViewFacts Read(Document doc, View view, DrawingStandard.Standard? standard)
     {
         var facts = new DrawingStandard.ViewFacts
         {
