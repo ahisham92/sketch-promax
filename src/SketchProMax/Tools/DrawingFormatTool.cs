@@ -22,7 +22,7 @@ namespace SketchProMax.Tools;
 /// across from the reference model, the Revit API's Transfer Project Standards). check compares each view with its
 /// reference view and gives both pictures side by side, so nothing is called done until it looks the same (bug 142).
 /// </summary>
-public sealed class DrawingFormatTool : IRevitTool
+public sealed partial class DrawingFormatTool : IRevitTool
 {
     public const string ToolName = "match_drawing_format";
 
@@ -34,6 +34,9 @@ public sealed class DrawingFormatTool : IRevitTool
 
     public string Name => ToolName;
     public string Description =>
+        "Sketch ProMax's built-in drawing standard (read from an issued port submission the user calls neat) is used by every project " +
+        "with no reference set of its own: action=show lists it, action=apply gives the views its colours per part (concrete, piles, " +
+        "sheet piles, fenders, rock...), text and dimension styles, detail level and halftone grids, and action=check lists what differs. " +
         "Make this project's drawings look like a reference set the user calls neat (another project's model and/or its issued PDFs), " +
         "the same colours, filters, view templates, line weights, view titles and annotation, for any project. " +
         "action=learn: reference_path (.rvt, opened in the background detached and closed again, or an open model's title) with the reference views " +
@@ -67,7 +70,8 @@ public sealed class DrawingFormatTool : IRevitTool
       "title_block": {"type": "boolean", "description": "apply: the sheets take the reference's title block (default false: keep this project's own)."},
       "set_scale": {"type": "boolean", "description": "apply: the views take the reference view's scale (default false)."},
       "on_sheet": {"type": "boolean", "description": "check: compare the sheet the view is on (default true)."},
-      "picture": {"type": "integer", "description": "check: which view's pair to show, from 0 in the list (default: the first that differs)."}
+      "picture": {"type": "integer", "description": "check: which view's pair to show, from 0 in the list (default: the first that differs)."},
+      "house": {"type": "boolean", "description": "show/apply/check: use the built-in office standard even when a reference set was learned."}
     }
     """;
     public string[] Required => ["action"];
@@ -80,6 +84,15 @@ public sealed class DrawingFormatTool : IRevitTool
         var action = args.String("action").Trim().ToLowerInvariant();
         var name = args.OptString("name")?.Trim();
         var all = DrawingStandard.Load();
+        // The built-in office standard: asked for, or no reference set learned for this model and none named (bug 142).
+        var house = args.OptBool("house") || (string.IsNullOrEmpty(name) && DrawingStandard.For(all, model) is not { Format: not null });
+        if (house && action is "show" or "apply" or "check")
+            return action switch
+            {
+                "show" => ToolResult.Ok(new { built_in = HouseStyle.Summary(HouseStyle.BuiltIn()), note = "This is the standard every project follows unless a reference set is learned for it (action=learn)." }),
+                "apply" => HouseApply(doc, args),
+                _ => HouseCheck(doc, args),
+            };
         return action switch
         {
             "learn" => Learn(app, doc, model, args, name),

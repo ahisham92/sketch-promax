@@ -102,6 +102,11 @@
     <EmbeddedResource Include="Data\field-test-proven.json" LogicalName="SketchProMax.field-test-proven.json" />
   </ItemGroup>
 
+  <!-- The office's built-in drawing standard (bug 142): colours per part and kind of view, text, dimensions, hatches. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Data\drawing-house-style.json" LogicalName="SketchProMax.drawing-house-style.json" />
+  </ItemGroup>
+
   <!-- Step-by-step help guides (Tools/HelpGuides), the same files as docs/guides. -->
   <ItemGroup>
     <EmbeddedResource Include="..\..\docs\guides\*.md" LogicalName="SketchProMax.guides.%(Filename).md" />

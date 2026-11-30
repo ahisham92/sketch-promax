@@ -171,9 +171,9 @@ internal static class JobReview
         "notes, dimensions); no check or clash colours or overrides are left on; rebar and sections follow the model as it is now; " +
         "no stray lines; nothing from outside the submission (RoRo, unless the user named it) shows in its views or schedules. " +
         "Each problem seen there is NOT DONE, even when every number in the model is right (bug 126).\n" +
-        "When this model has a drawing format (match_drawing_format action=show), also call match_drawing_format action=check " +
-        "on those views and look at each picture pair: anything it lists, or that looks different from the reference beside it " +
-        "(colours, view titles, line weights, annotation), is NOT DONE (bug 142).\n" +
+        "For every view or sheet made or changed, call match_drawing_format action=check (the built-in office standard, or the " +
+        "reference set learned for this model) and look at each sheet or picture pair: anything it lists, or that looks different " +
+        "from the standard or the reference beside it (colours, hatches, view titles, line weights, annotation), is NOT DONE (bug 142).\n" +
         "6. Where the task gives a way out (\"within 10 mm, or the remaining deviation noted with its cause\"), a part that took it is " +
         $"{DoneWord}: never ask for the stricter way the task itself let go, and never ask for two things that can't both hold.\n" +
         "7. Where the user said exactly, follow, match or flush, the tolerance is 1 mm: a part 2 mm or more off is NOT DONE, even when a " +

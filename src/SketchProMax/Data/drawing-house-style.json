@@ -1,0 +1,350 @@
+{
+  "name": "Office marine drawing standard",
+  "from": "Read from an issued port submission set (four berths: overall layouts, piles plans, framing plans with elevations, cross sections and pile details), 2026-11-30.",
+  "text": {
+    "font": "Arial",
+    "size_mm": 2.5,
+    "small_size_mm": 2.0,
+    "colour": "0.0.0",
+    "transparent": true
+  },
+  "dimensions": {
+    "font": "Arial",
+    "size_mm": 2.5,
+    "colour": "255.0.0",
+    "tick": "Diagonal"
+  },
+  "detail_level": "Fine",
+  "grids_halftone": true,
+  "scales": {
+    "plan": [
+      100,
+      300
+    ],
+    "section": [
+      75,
+      50
+    ],
+    "elevation": [
+      100
+    ],
+    "detail": [
+      25,
+      50
+    ]
+  },
+  "view_title": "View name and scale with a line under it; legends without a title.",
+  "regions": [
+    {
+      "name": "Waterside",
+      "pattern": "ANSI 135",
+      "colour": "140.180.200",
+      "background": "176.224.230",
+      "use": "water below the tide line in sections"
+    },
+    {
+      "name": "Tidal zone",
+      "pattern": "ANSI 135",
+      "colour": "140.180.200",
+      "background": "180.200.230",
+      "use": "between LAT and MHWS in sections"
+    },
+    {
+      "name": "Earth",
+      "pattern": "Earth",
+      "colour": "0.0.0",
+      "background": "255.255.255",
+      "use": "existing ground and fill behind the wall in sections"
+    },
+    {
+      "name": "Seabed",
+      "pattern": "Gravel",
+      "colour": "128.0.0",
+      "background": "255.255.0",
+      "use": "seabed and rock below dredge level in sections"
+    }
+  ],
+  "tide_lines": [
+    "LAT",
+    "MLWS",
+    "MLWN",
+    "MSL",
+    "MHWN",
+    "MHWS"
+  ],
+  "categories": {
+    "section": {
+      "Floors": "190.195.200",
+      "Structural Framing": "190.195.200",
+      "Structural Foundations": "190.195.200",
+      "Walls": "190.195.200",
+      "Structural Columns": "120.150.170"
+    },
+    "elevation": {
+      "Floors": "190.195.200",
+      "Structural Framing": "190.195.200",
+      "Structural Columns": "120.150.170"
+    },
+    "plan": {
+      "Structural Columns": "190.195.200"
+    }
+  },
+  "roles": [
+    {
+      "role": "Paint",
+      "words": [
+        "PAINT"
+      ],
+      "categories": [
+        "Structural Columns",
+        "Generic Models"
+      ],
+      "section": "180.60.60",
+      "elevation": "180.60.60"
+    },
+    {
+      "role": "Ladders and rails",
+      "words": [
+        "LADDER",
+        "STAIR",
+        "RAIL A",
+        "A150",
+        "A100",
+        "A120"
+      ],
+      "categories": [
+        "Generic Models",
+        "Specialty Equipment",
+        "Structural Connections"
+      ],
+      "section": "0.0.0",
+      "elevation": "0.0.0",
+      "plan_hidden": true
+    },
+    {
+      "role": "Fenders",
+      "words": [
+        "FENDER",
+        "SCN"
+      ],
+      "categories": [
+        "Generic Models",
+        "Specialty Equipment"
+      ],
+      "section": "40.40.40",
+      "elevation": "40.40.40",
+      "plan_hidden": true
+    },
+    {
+      "role": "Bollards",
+      "words": [
+        "BOLLARD"
+      ],
+      "categories": [
+        "Generic Models",
+        "Specialty Equipment"
+      ],
+      "plan": "255.255.0",
+      "elevation": "255.255.0"
+    },
+    {
+      "role": "Crane stoppers",
+      "words": [
+        "CRANE STOPPER"
+      ],
+      "categories": [
+        "Structural Connections",
+        "Generic Models",
+        "Specialty Equipment"
+      ],
+      "section": "200.100.40",
+      "elevation": "200.100.40",
+      "plan": "200.100.40"
+    },
+    {
+      "role": "Tie downs",
+      "words": [
+        "TIE DOWN"
+      ],
+      "categories": [
+        "Floors",
+        "Generic Models",
+        "Specialty Equipment"
+      ],
+      "plan": "120.140.80"
+    },
+    {
+      "role": "Stow pins",
+      "words": [
+        "STOW PIN"
+      ],
+      "categories": [
+        "Floors",
+        "Generic Models",
+        "Specialty Equipment"
+      ],
+      "plan": "230.170.60"
+    },
+    {
+      "role": "Crane rails",
+      "words": [
+        "CRANE RAIL"
+      ],
+      "categories": [
+        "Floors",
+        "Generic Models"
+      ],
+      "plan": "52.101.164"
+    },
+    {
+      "role": "Cable slots and pipes",
+      "words": [
+        "CABLE SLOT",
+        "PIPE DUCT",
+        "DUCT"
+      ],
+      "categories": [
+        "Floors",
+        "Generic Models",
+        "Pipes"
+      ],
+      "plan": "120.150.170",
+      "section": "120.150.170"
+    },
+    {
+      "role": "Pits",
+      "words": [
+        "PIT",
+        "MANHOLE",
+        "CHAMBER"
+      ],
+      "categories": [
+        "Floors",
+        "Generic Models",
+        "Specialty Equipment"
+      ],
+      "plan_background": "0.128.255"
+    },
+    {
+      "role": "Sheet piles",
+      "words": [
+        "AZ1",
+        "AZ2",
+        "AZ3",
+        "AZ 1",
+        "AZ 2",
+        "AZ 3",
+        "SHEET PILE",
+        "SHEETPILE",
+        "LARSSEN"
+      ],
+      "categories": [
+        "Generic Models",
+        "Structural Columns",
+        "Walls"
+      ],
+      "section": "70.70.70",
+      "elevation": "70.70.70"
+    },
+    {
+      "role": "Steel tube piles",
+      "words": [
+        "STEEL PIPE",
+        "STEEL CASING",
+        "COMBI",
+        "TUBE",
+        "KING PILE"
+      ],
+      "categories": [
+        "Structural Columns",
+        "Generic Models"
+      ],
+      "section": "210.205.200",
+      "elevation": "210.205.200"
+    },
+    {
+      "role": "Concrete piles",
+      "words": [
+        "PILE",
+        "1200MM",
+        "1500MM",
+        "BORED"
+      ],
+      "categories": [
+        "Structural Columns",
+        "Structural Foundations"
+      ],
+      "section": "120.150.170",
+      "elevation": "120.150.170",
+      "plan": "190.195.200"
+    },
+    {
+      "role": "Blinding",
+      "words": [
+        "BLINDING"
+      ],
+      "categories": [
+        "Floors",
+        "Generic Models"
+      ],
+      "section_pattern": "Concrete",
+      "section": "255.0.0",
+      "plan_hidden": true,
+      "elevation_hidden": true
+    },
+    {
+      "role": "Rock armour and fill",
+      "words": [
+        "ARMOUR",
+        "ARMOR",
+        "UNDERLAYER",
+        "ROCK",
+        "QUARRY",
+        "FILTER",
+        "REVETMENT"
+      ],
+      "categories": [
+        "Floors",
+        "Generic Models",
+        "Topography",
+        "Toposolid",
+        "Structural Foundations"
+      ],
+      "section_pattern": "Gravel",
+      "section": "128.0.0",
+      "section_background": "255.255.0",
+      "note": "Not in the reference set (a deck on piles): drawn like its seabed and rock hatch."
+    },
+    {
+      "role": "Approach slab",
+      "words": [
+        "APPROACH"
+      ],
+      "categories": [
+        "Floors"
+      ],
+      "plan_pattern": "Diagonal up",
+      "plan": "0.0.255",
+      "section": "190.195.200"
+    },
+    {
+      "role": "Concrete deck and beams",
+      "words": [
+        "DECK",
+        "CAPPING",
+        "BEAM",
+        "SLAB",
+        "UTILITIES",
+        "THICKENING"
+      ],
+      "categories": [
+        "Floors",
+        "Structural Framing",
+        "Walls",
+        "Structural Foundations"
+      ],
+      "section": "190.195.200",
+      "elevation": "190.195.200"
+    }
+  ]
+}
