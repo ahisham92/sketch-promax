@@ -94,6 +94,10 @@ internal static class DrawingStandard
         /// <summary>The models that use it (Checks.ModelKey).</summary>
         public List<string> Models { get; set; } = [];
         public Dictionary<string, KindStandard> Kinds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>How the reference set looks (colours, filters, templates, title block), from match_drawing_format learn; null before.</summary>
+        public DrawingFormat.Reference? Format { get; set; }
+        /// <summary>The office's format for every model that has none of its own ("for all projects").</summary>
+        public bool Default { get; set; }
     }
 
     public sealed record Issue(string What, string Fix);
@@ -283,6 +287,7 @@ internal static class DrawingStandard
             kinds[pair.Key] = k;
         }
         s.Kinds = kinds;
+        s.Format = DrawingFormat.Tidy(s.Format);
         return s;
     }
 
@@ -290,7 +295,7 @@ internal static class DrawingStandard
         JsonSerializer.Serialize(all.Values.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList(), Json);
 
     /// <summary>
-    /// The standard a model uses: the one named, else the one that lists the model, else the only one in use by a model.
+    /// The standard a model uses: the one named, else the one that lists the model, else the one set for all projects, else the only one in use by a model.
     /// Null when there is none, or several and nothing says which.
     /// </summary>
     public static Standard? For(Dictionary<string, Standard> all, string model, string? name = null)
@@ -298,7 +303,7 @@ internal static class DrawingStandard
         if (!string.IsNullOrWhiteSpace(name)) return all.TryGetValue(name!.Trim(), out var named) ? named : null;
         var mine = all.Values.Where(s => s.Models.Contains(model, StringComparer.OrdinalIgnoreCase)).OrderByDescending(s => s.Learned, StringComparer.Ordinal).FirstOrDefault();
         var inUse = all.Values.Where(s => s.Models.Count > 0).ToList();
-        return mine ?? (inUse.Count == 1 ? inUse[0] : null);
+        return mine ?? all.Values.FirstOrDefault(s => s.Default) ?? (inUse.Count == 1 ? inUse[0] : null);
     }
 
     public static Dictionary<string, Standard> Load()

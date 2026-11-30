@@ -525,6 +525,8 @@ internal static partial class SelfTest
         new("read_document_text", _ => new { path = Path.GetTempPath() }),
         // A project that isn't set up is refused by name; on a PC with exactly one set up, that one is listed instead.
         new("berth_costing", _ => new { action = "list", project = "SELFTEST-NONE" }) { ExpectError = "No berths to cost" },
+        // The drawing format needs a reference set the user names; one that was never learned is refused by name (bug 142).
+        new("match_drawing_format", _ => new { action = "show", name = "SELFTEST-NONE" }) { ExpectError = "There is no drawing format named" },
         new("berth_status", _ => new { action = "list", project = "SELFTEST-NONE" }) { ExpectError = "berth status", ExpectErrorIf = _ => BerthStatusMath.Projects().Count != 1 },
         new("recall_chats", _ => new { action = "search", query = "walls levels" })
             { Expect = r => r.TryGetProperty("chats", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.Array ? null : "no list of chats: " + r.GetRawText() },

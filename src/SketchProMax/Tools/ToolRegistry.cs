@@ -100,6 +100,7 @@ public sealed class ToolRegistry
         new AddAnnotationsTool(),
         new ArrangeTagsTool(),
         new DrawingStandardTool(),
+        new DrawingFormatTool(),
         new ReadDrawingTool(),
         new ModelFromSectionsTool(),
         new FormatScheduleTool(),
