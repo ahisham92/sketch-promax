@@ -69,5 +69,10 @@ internal static class HouseStyleTests
         check("house: the colour sum in the tool is the one tested", house.Contains("c.R + (c.G << 8) + (c.B << 16)"), "");
         check("prompt: no question about which set to learn when the built-in standard applies",
             Read("src/SketchProMax/Agent/SystemPrompt.cs").Contains("never ask which set to learn") && Read("src/SketchProMax/Chat/ClaudeCli.cs").Contains("never ask which set to learn"), "");
+        var standardTool = Read("src/SketchProMax/Tools/DrawingStandardTool.cs");
+        var prompts = Read("src/SketchProMax/Agent/SystemPrompt.cs") + standardTool + tool;
+        check("bug 143: with nothing learned, drawing_standard show gives the built-in standard and nothing tells the chat to ask which sheets to learn",
+            standardTool.Contains("HouseStyle.Summary(HouseStyle.BuiltIn())") && !prompts.Contains("Ask the user which issued sheets") && !prompts.Contains("ask once which issued sheets")
+            && !prompts.Contains("Ask the user once which project's drawings") && prompts.Contains("never ask which sheets to learn from"), "");
     }
 }

@@ -110,7 +110,7 @@ public sealed partial class DrawingFormatTool : IRevitTool
         var formats = all.Values.Where(s => s.Format is not null).Select(s => s.Name).ToList();
         if (!string.IsNullOrEmpty(name)) return $"There is no drawing format named '{name}'. Learned: {(formats.Count == 0 ? "none" : string.Join(", ", formats))}.";
         return formats.Count == 0
-            ? "No drawing format is learned yet. Ask the user once which project's drawings are the reference (a set they call neat: its model and/or its issued PDF folder), then match_drawing_format action=learn with it."
+            ? "No drawing format is learned, so the office standard built into Sketch ProMax applies: match_drawing_format action=apply, then action=check, without asking the user which set to learn (bug 143)."
             : "This model has no drawing format. Learned: " + string.Join(", ", formats) + ". Learn again with this model attached, or name one (name).";
     }
 
