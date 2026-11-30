@@ -77,7 +77,7 @@ internal static class DrawingFormat
 
     /// <summary>
     /// The drawing's number in its series, from a sheet number or a PDF's name: the last group of digits, or the one before
-    /// it when the last is a revision ("N25185-0100D-FD-TIN-05-SC-301-03" is 301; "ZNY-SC-301" is 301; "S-12" is 12).
+    /// it when the last is a revision ("P100-0100D-FD-HBA-05-SC-301-03" is 301; "ZNY-SC-301" is 301; "S-12" is 12).
     /// </summary>
     public static string DrawingNumber(string sheet)
     {
