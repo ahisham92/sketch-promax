@@ -83,7 +83,11 @@ internal sealed class LazyPane : ContentControl
         try { element = _make(); }
         catch (Exception ex)
         {
-            Content = Brand.Text("This tab could not be shown: " + ex.Message + " Restart Revit to try again.", Brand.K.Text, 12);
+            // A click on the tab tries again (bug 144: the chat stayed broken until Revit restarted, and the restart
+            // could break it the same way). The whole error goes to the activity log for the bug report.
+            _filled = false;
+            try { Tools.ActivityLog.Note("ui_error_caught", "pane tab could not be shown: " + ex); } catch (Exception) { }
+            Content = Brand.Text("This tab could not be shown: " + ex.Message + " Click here to try again.", Brand.K.Text, 12);
             return;
         }
         // Held by an earlier host (this core started again after a failed switch): take it over.

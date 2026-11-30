@@ -71,6 +71,24 @@ internal static class CrashSafetyTests
         check("threads: every async void handler catches everything", asyncVoid.Count == 0, string.Join(", ", asyncVoid));
         var app = Source("App.cs");
         check("threads: the crash guard is on with the core and off with it", app.Contains("CrashGuard.Start(Ui)") && app.Contains("CrashGuard.Stop()"), "");
+
+        // Bug 144 (30 Nov 2026): the Rescue window, on its own thread, read the CDT palette first; the SDK keeps one
+        // palette per theme, so its brushes belonged to that thread, the chat tab failed on Revit's thread and a brush
+        // like that in a render pass closed Revit.
+        var cdt = Source("UI", "CdtTheme.cs");
+        check("threads: the CDT style sheet is made on Revit's thread only", Body(cdt, "public static ResourceDictionary? Styles").Contains("if (!OnRevitThread) return null;"), "");
+        var copy = Body(cdt, "private static List<KeyValuePair<object, object>>? PaletteCopy(");
+        check("threads: the SDK palette is read on Revit's thread only, other threads get frozen copies",
+            copy.IndexOf("if (!OnRevitThread)", StringComparison.Ordinal) is >= 0 and var guard && copy.IndexOf("ThemeManager.GetPalette", StringComparison.Ordinal) > guard
+            && copy.Contains("FrozenCopy(brush)") && Body(cdt, "internal static Brush? FrozenCopy(").Contains("copy.Freeze();"), "");
+        check("threads: a window never gets the SDK's own palette brushes", !Body(cdt, "public static void WritePalette(").Contains("GetPalette"), "");
+        check("threads: the SDK theme is switched on Revit's thread only", Body(cdt, "public static void Follow(").Contains("!OnRevitThread"), "");
+        var guardSource = Source("Revit", "CrashGuard.cs");
+        check("threads: a wrong-thread WPF error on Revit's thread is caught, not left to close Revit",
+            Body(guardSource, "private static void OnUi(").Contains("WrongThread(e.Exception)") && Body(guardSource, "internal static bool WrongThread(").Contains("VerifyAccess"), "");
+        var lazy = Source("UI", "LazyPane.cs");
+        var fill = Body(lazy, "private void Fill(");
+        check("threads: a pane tab that failed tries again on a click and logs why", fill.Contains("_filled = false;") && fill.Contains("ui_error_caught") && !lazy.Contains("Restart Revit to try again"), "");
     }
 
     /// <summary>The text of the member whose declaration starts with <paramref name="start"/>, to its closing brace.</summary>
