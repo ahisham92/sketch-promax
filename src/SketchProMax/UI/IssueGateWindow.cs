@@ -253,7 +253,7 @@ internal sealed class IssueGateWindow : Window
         var ticked = _ticks.Count(t => t.Box.IsChecked == true);
         var reason = _reason.Text.Trim().Length > 0;
         _accept.IsEnabled = ticked > 0 && reason;
-        _accept.Content = ticked > 0 ? $"_Accept {ticked} ticked" : "_Accept ticked";
+        Brand.SetLabel(_accept, ticked > 0 ? $"_Accept {ticked} ticked" : "_Accept ticked");
         _override.Visibility = _overrideAllowed && blocked ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         var overriding = _overrideAllowed && blocked && _override.IsChecked == true;
         _issue.IsEnabled = !blocked || (overriding && reason);

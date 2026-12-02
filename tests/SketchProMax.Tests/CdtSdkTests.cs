@@ -31,6 +31,12 @@ internal static class CdtSdkTests
         var brand = File.ReadAllText(Path.Combine(repoRoot, "src", "SketchProMax", "UI", "Brand.cs"));
         check("cdt sdk: every themed window gets its style sheet and palette",
             brand.Contains("CdtTheme.Styles") && brand.Contains("CdtTheme.WritePalette") && brand.Contains("\"CDT.PrimaryButton\"") && brand.Contains("\"CDT.TextBox\""), "");
+        check("cdt sdk: a button label with a shortcut letter is AccessText, never a plain string (bug 145: \"S_top\" showed its underscore)",
+            brand.Contains("new AccessText { Text = text }") && brand.Contains("SetLabel(button, text)"), "");
+        var src = Directory.GetFiles(Path.Combine(repoRoot, "src", "SketchProMax"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar));
+        var raw = src.Where(f => System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"\.Content\s*=\s*\$?""[^""]*_[A-Za-z]")).Select(Path.GetFileName).ToList();
+        check("cdt sdk: no button sets a \"_\" label as plain text (use Brand.SetLabel)", raw.Count == 0, string.Join(", ", raw));
         var ui = Directory.GetFiles(Path.Combine(repoRoot, "src", "SketchProMax", "UI"), "*.cs");
         var system = ui.Where(f => File.ReadAllText(f).Contains("System.Windows.MessageBox.Show")).Select(Path.GetFileName).ToList();
         check("cdt sdk: windows' message boxes are the SDK's (UI.MessageBox), never the plain Windows one", system.Count == 0, string.Join(", ", system));
