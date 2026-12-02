@@ -599,7 +599,8 @@ internal static class Brand
     /// </summary>
     public static Button Button(string text, Weight weight = Weight.Secondary)
     {
-        var button = new Button { Content = text, MinWidth = 88, Margin = new Thickness(8, 0, 0, 0) };
+        var button = new Button { MinWidth = 88, Margin = new Thickness(8, 0, 0, 0) };
+        SetLabel(button, text);
         button.SetResourceReference(FrameworkElement.StyleProperty, weight switch
         {
             Weight.Primary => "SpmPrimaryButton",
@@ -607,6 +608,34 @@ internal static class Brand
             _ => "SpmSecondaryButton",
         });
         return button;
+    }
+
+    /// <summary>
+    /// Sets a button's label. A label with an access key ("_Continue", "S_top") is an <see cref="AccessText"/>, so the
+    /// letter is underlined while Alt is held and Alt+letter presses it. The CDT SDK's button styles show a plain text
+    /// label as it is, so "_Continue" showed with its underscore (bug 145, 2 Dec 2026).
+    /// </summary>
+    public static void SetLabel(Button button, string text) =>
+        button.Content = text.IndexOf('_') >= 0 ? new AccessText { Text = text } : text;
+
+    /// <summary>The text a button shows, with no access-key underscore.</summary>
+    public static string? LabelOf(object? content) => content switch
+    {
+        string s => s,
+        AccessText a => PlainLabel(a.Text),
+        _ => null,
+    };
+
+    /// <summary>"S_top" -> "Stop", "Save __as" -> "Save _as": the label as it is read.</summary>
+    internal static string PlainLabel(string text)
+    {
+        var sb = new System.Text.StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '_' && i + 1 < text.Length) { if (text[i + 1] == '_') { sb.Append('_'); i++; } continue; }
+            sb.Append(text[i]);
+        }
+        return sb.ToString();
     }
 
     /// <summary>The right-aligned button row at the foot of a dialog: secondary actions first, the primary one last.</summary>
@@ -637,7 +666,7 @@ internal static class Brand
             BusyContent.Add(button, original);
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             row.Children.Add(Spinner());
-            row.Children.Add(new TextBlock { Text = text ?? original as string ?? "Working…", VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = text ?? LabelOf(original) ?? "Working…", VerticalAlignment = VerticalAlignment.Center });
             button.Content = row;
             button.IsHitTestVisible = false;
             AutomationProperties.SetItemStatus(button, "Busy");
