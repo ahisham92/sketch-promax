@@ -491,7 +491,7 @@ public sealed class FindClashesTool : IRevitTool
                         // By design (a pile in its own casing, a pile through blinding): listed, not checked as a clash.
                         if (rules.Count > 0 && !pa.IsVoid && !pb.IsVoid && ClashMath.ByDesign(SideOf(pa), SideOf(pb), rules, tol, embed) is { } why)
                         {
-                            if (PointKept(pa, pb, (lo + hi) / 2) && skipped.Count < limit) skipped.Add(RowOf(pa, pb, "hard", boxDepth, (lo + hi) / 2, why));
+                            if (PointKept(pa, pb, (lo + hi) / 2)) skipped.Add(RowOf(pa, pb, "hard", boxDepth, (lo + hi) / 2, why));
                             continue;
                         }
                         if (pa.Solids().Count == 0 || pb.Solids().Count == 0) meshOnly++;
@@ -504,7 +504,7 @@ public sealed class FindClashesTool : IRevitTool
                                 var kind = pa.IsVoid || pb.IsVoid ? "void" : "hard";
                                 var opening = kind == "hard" ? OpeningAt(doc, pa, pb, at, depth, openingFit) : "";
                                 if (opening == ClashMath.TightOpening && rules.Contains(ClashMath.OpeningTight))
-                                { if (skipped.Count < limit) skipped.Add(RowOf(pa, pb, kind, depth, at, ClashMath.OpeningTight) with { Opening = opening }); }
+                                skipped.Add(RowOf(pa, pb, kind, depth, at, ClashMath.OpeningTight) with { Opening = opening });
                                 else
                                 {
                                     // The service first, so one pipe through several slabs is one line of the workbook.
