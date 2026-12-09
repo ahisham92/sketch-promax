@@ -1347,6 +1347,22 @@ internal static partial class SelfTest
         }, Setup: ["cut_geometry#2"]) { Heavy = true },
         new("find_clashes", c => new { set_a = new { categories = new[] { "Floors", "Structural Framing", "Generic Models" } }, limit = 50, folder = c.Temp, voids = "rebuild" },
             Setup: ["cut_geometry#2", "place_void_cuts#2"]) { Heavy = true, Expect = VoidsRebuilt, Bug = 27 },
+        // #146: two clash runs in one minute wrote one file name and the second overwrote the first; every run now has its own
+        // names, several checks go into one Excel file (a sheet each) and the BCF holds every clash.
+        new("find_clashes", c => new
+        {
+            checks = new object[]
+            {
+                new { name = "Self-test inside", set_a = new { categories = new[] { "Walls", "Floors" } } },
+                new { name = "Self-test across", set_a = new { categories = new[] { "Floors" } }, set_b = new { categories = new[] { "Walls" } } },
+            },
+            level = c.LevelName, limit = 50, folder = c.Temp, bcf = true,
+        })
+        {
+            Heavy = true, Bug = 146,
+            Expect = r => r.TryGetProperty("file", out var f) && (f.GetString() ?? "").EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)
+                && r.TryGetProperty("checks", out var cs) && cs.GetArrayLength() == 2 ? null : "the run did not write one Excel file with both checks",
+        },
         // #39: export_pdf looks a saved View/Sheet Set up by name, and one that isn't there is named with the saved ones.
         new("export_pdf", c => new { sheet_set = "Self-test set that isn't there", folder = c.Temp, file_name = "set", check_print = true })
             { Heavy = true, Bug = 39, ExpectError = "No View/Sheet Set is called" },

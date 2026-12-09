@@ -36,7 +36,8 @@ public sealed class ExportBcfTool : IRevitTool
         var folder = OutputPaths.Checked(args.OptString("folder"))
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SketchProMax");
         Directory.CreateDirectory(folder);
-        var file = Path.Combine(folder, (OutputPaths.Checked(args.OptString("file_name")) ?? $"{doc.Title} issues {DateTime.Now:yyyy-MM-dd HHmm}") + ".bcf");
+        // Never over another run's file (bug 146: two clash runs in one minute had the same name and the second failed).
+        var file = ClashMath.UniqueFile(folder, OutputPaths.Checked(args.OptString("file_name")) ?? $"{doc.Title} issues {DateTime.Now:yyyy-MM-dd HHmmss}", ".bcf");
         var author = args.OptString("author") ?? app.Application.Username;
         var now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
         var temp = Path.Combine(Path.GetTempPath(), "SketchProMaxBcf_" + Guid.NewGuid().ToString("N"));

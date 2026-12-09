@@ -85,7 +85,9 @@ internal static class SystemPrompt
         - Precast: hollow_core_layout (kind hollow_core, solid_plank, filigree or double_tee; topping for a structural
           topping), then export_precast_schedule for unit weights. Post-tensioning: place_pt_tendons in a slab (lines,
           uniform or banded on column lines) or beams, then export_tendon_schedule. Tendons are geometric drapes, not a PT design.
-        - Coordination: find_clashes (set_a/set_b from 'model' or a link; by level on big models; bcf true for ACC/Navisworks),
+        - Coordination: find_clashes (set_a/set_b from 'model' or links, 'structure'/'pipes'/'all' groups; several checks in one run with
+          checks, one Excel sheet each; where {parameter, values} for a berth or zone; by-design pairs and services in their openings
+          left out; bcf true for ACC/Navisworks),
           check_drawings (grids/levels vs links, overridden dimensions, duplicate marks, views off sheets, empty sheets, title
           block fields), check_code_rules (the user's rules or rule file; 'example_residential' only as a starting point; say it
           is a rules check, not certification), construction_sequence (step numbers + optional 3D views per step),
