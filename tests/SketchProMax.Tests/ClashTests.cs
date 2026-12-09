@@ -34,6 +34,14 @@ internal static class ClashTests
         check("clashes: a pile in its own casing is by design", ByDesign(pile, casing, rules, 0.005) == PileCasing && ByDesign(casing, pile, rules, 0.005) == PileCasing, "");
         check("clashes: a pile in another pile's casing still clashes", ByDesign(pile, casing with { PairMark = "B-2", Family = "Steel Tube" }, rules, 0.005) is null
             && ByDesign(pile, pile with { }, rules, 0.005) is null, "");
+        // Bug 147: a real casing is short (4 m tall, 1.6 m wide), so it was not taken for a pile and the pair was reported.
+        var shortCasing = S("Structural Columns", "Pipe-Column", "Tube 1626", 8, "A-1", 1.637, 1.84, 5.84);
+        var bigPile = S("Structural Columns", "Concrete Round", "1590mm", 9, "A-1", 1.621, -16.9, 5.9);
+        var deckAbove = S("Floors", "Floor", "Deck 2000", 4, "", 20, 5.8, 7.8);
+        check("clashes: a pile in its own short casing is by design, and the casing head in the deck too (bug 147)",
+            ByDesign(bigPile, shortCasing, rules, 0.01) == PileCasing && ByDesign(shortCasing, bigPile, rules, 0.01) == PileCasing
+            && ByDesign(shortCasing, deckAbove, rules, 0.005, 0.1) == PileEmbed
+            && ByDesign(bigPile, shortCasing with { PairMark = "B-2", Family = "Steel Tube", Type = "T" }, rules, 0.01) is null, "");
         var blinding = S("Floors", "Floor", "Blinding 75", 3, "", 20, -0.075, 0);
         check("clashes: a pile through blinding is by design", ByDesign(pile, blinding, rules, 0.005) == PileBlinding && ByDesign(blinding, casing, rules, 0.005) == PileBlinding, "");
         var deck = S("Floors", "Floor", "Deck 2000", 4, "", 20, 0, 2);

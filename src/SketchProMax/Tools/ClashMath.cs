@@ -100,8 +100,12 @@ internal static class ClashMath
         && !Has(s, "pile cap", "pilecap", "pile_cap", "pile-cap")
         && (Has(s, "pile") || s.Z1 - s.Z0 >= 3 * Math.Max(s.X1 - s.X0, s.Y1 - s.Y0) && s.Z1 > s.Z0);
 
-    /// <summary>A casing round a pile: named casing, liner or pipe, or paired by mark (see <see cref="ByDesign"/>).</summary>
-    public static bool IsCasing(Side s) => IsPile(s) && Has(s, "casing", "liner", "pipe");
+    /// <summary>
+    /// A casing round a pile: a foundation or column named casing, liner or pipe, however short (a steel "Pipe-Column"
+    /// casing is often only a few times its width tall, so it is not "three times taller than wide"; bug 147).
+    /// </summary>
+    public static bool IsCasing(Side s) => PileCategories.Contains(s.Category, StringComparer.OrdinalIgnoreCase)
+        && !Has(s, "pile cap", "pilecap", "pile_cap", "pile-cap") && Has(s, "casing", "liner", "pipe");
 
     public static bool IsBlinding(Side s) => Has(s, "blinding", "lean concrete", "lean conc");
 
@@ -121,7 +125,8 @@ internal static class ClashMath
     /// </summary>
     public static string? ByDesign(Side a, Side b, IReadOnlyCollection<string> rules, double tol, double embed = 0)
     {
-        bool pa = IsPile(a), pb = IsPile(b);
+        // A casing counts as a pile here, so a pile in its own short casing and a casing head in the deck are by design (bug 147).
+        bool pa = IsPile(a) || IsCasing(a), pb = IsPile(b) || IsCasing(b);
         if (rules.Contains(PileCasing) && pa && pb && a.Model == b.Model && a.TypeId != b.TypeId
             && (a.PairMark.Trim().Length > 0 && string.Equals(a.PairMark.Trim(), b.PairMark.Trim(), StringComparison.OrdinalIgnoreCase) || IsCasing(a) != IsCasing(b))
             && (PlanInside(a, b, tol) || PlanInside(b, a, tol)))
