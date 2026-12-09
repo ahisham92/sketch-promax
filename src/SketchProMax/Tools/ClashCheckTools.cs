@@ -28,6 +28,10 @@ internal sealed class Placed(Element element, Transform transform, string source
 
     public string Key => $"{Source}:{Element.Id.Value}" + (IsVoid ? "#void" : "");
 
+    /// <summary>find_clashes' where filter: the parameter's text (null until read), and whether it matches (null: the element has no such value).</summary>
+    public string? Value;
+    public bool? Match;
+
     /// <summary>A second entry for a void family instance whose voids were rebuilt as positive solids (model coordinates).</summary>
     public static Placed ForVoid(Placed of, List<Solid> solids)
     {
@@ -89,10 +93,15 @@ internal static class Sources
             name = link.Name; inHost = false;
         }
         if (categories.Count == 0) throw new ArgumentException("Give the categories to check, e.g. ['Structural Framing', 'Ducts'].");
-        var filter = new LogicalOrFilter(categories.Select(c => (ElementFilter)new ElementCategoryFilter(RevitHelpers.ParseCategory(doc, c))).ToList());
+        var all = categories.Contains(ClashMath.All, StringComparer.OrdinalIgnoreCase);
+        var collector = new FilteredElementCollector(from).WhereElementIsNotElementType();
+        if (!all)
+            collector = collector.WherePasses(new LogicalOrFilter(categories.Select(c => (ElementFilter)new ElementCategoryFilter(RevitHelpers.ParseCategory(doc, c))).ToList()));
+        else collector = collector.WhereElementIsViewIndependent();
         var list = new List<Placed>();
-        foreach (var e in new FilteredElementCollector(from).WherePasses(filter).WhereElementIsNotElementType())
+        foreach (var e in collector)
         {
+            if (all && !Checkable(e)) continue;
             // A void-only family (a cutting void) has no box of its own: the elements it cuts stand in, so its rebuilt void
             // still takes part.
             if ((e.get_BoundingBox(null) ?? CutBox(from, e)) is not { } bb) continue;
@@ -110,6 +119,22 @@ internal static class Sources
         }
         return list;
     }
+
+    /// <summary>Categories 'all' leaves out: spaces, annotation-like and system elements, rebar, sites and imports.</summary>
+    private static readonly HashSet<BuiltInCategory> NotPhysical =
+    [
+        BuiltInCategory.OST_Rooms, BuiltInCategory.OST_Areas, BuiltInCategory.OST_MEPSpaces, BuiltInCategory.OST_HVAC_Zones,
+        BuiltInCategory.OST_Lines, BuiltInCategory.OST_Cameras, BuiltInCategory.OST_Levels, BuiltInCategory.OST_Grids,
+        BuiltInCategory.OST_RvtLinks, BuiltInCategory.OST_SectionBox, BuiltInCategory.OST_VolumeOfInterest, BuiltInCategory.OST_Viewers,
+        BuiltInCategory.OST_Mass, BuiltInCategory.OST_Topography, BuiltInCategory.OST_Toposolid, BuiltInCategory.OST_SiteProperty,
+        BuiltInCategory.OST_PointClouds, BuiltInCategory.OST_PipingSystem, BuiltInCategory.OST_DuctSystem, BuiltInCategory.OST_ElectricalCircuit,
+        BuiltInCategory.OST_CableTrayRun, BuiltInCategory.OST_ConduitRun, BuiltInCategory.OST_Rebar, BuiltInCategory.OST_AreaRein,
+        BuiltInCategory.OST_PathRein, BuiltInCategory.OST_FabricAreas, BuiltInCategory.OST_FabricReinforcement, BuiltInCategory.OST_Coupler,
+        BuiltInCategory.OST_IOSModelGroups, BuiltInCategory.OST_Assemblies, BuiltInCategory.OST_ProjectBasePoint, BuiltInCategory.OST_SharedBasePoint,
+    ];
+
+    private static bool Checkable(Element e) =>
+        e.Category is { CategoryType: CategoryType.Model } c && !NotPhysical.Contains((BuiltInCategory)c.Id.Value) && e is not ImportInstance && e is not Group;
 
     private static BoundingBoxXYZ? CutBox(Document doc, Element e)
     {
@@ -164,158 +189,416 @@ public sealed class FindClashesTool : IRevitTool
 {
     public string Name => "find_clashes";
     public string Description =>
-        "Clash detection between two sets of elements, each from this model or a linked model (other trades, or one link " +
-        "against another), or inside one set: hard clashes from real solid overlap, or clearance clashes within a distance. " +
-        "Skips elements hosted in or joined to each other. Writes a CSV of every clash and, with bcf, a BCF file for " +
-        "ACC/Navisworks. Void families are checked with their voids rebuilt (an element running into a void that " +
-        "doesn't cut it is a 'void' clash); in-place families whose geometry Revit doesn't expose are listed as not " +
-        "checkable. Use on a level or a few categories at a time on big models.";
+        "Clash detection between two sets of elements, each from this model and/or one or more linked models (other trades, " +
+        "or one link against another), or inside one set: hard clashes from real solid overlap, or clearance clashes within " +
+        "a distance. Several checks in one run with 'checks' (e.g. structure against itself, structure against my pipes, " +
+        "the EL and TL links against my structure and pipes), each its own sheet of one Excel file. Limit a run to part of " +
+        "the model with 'where' (a parameter's values, e.g. Berth Number 3 and 4; link and pipe elements without that " +
+        "parameter count only inside the area of the matching ones) and/or a scope box. By-design pairs are left out and " +
+        "listed: a pile in its own casing (paired by Column Location Mark), a pile through blinding, a pile head embedded in its slab, and floors standing for dredge levels. Skips elements " +
+        "hosted in or joined to each other. Writes ONE .xlsx sheet with a row per real clash (a pipe through " +
+        "several slab pieces is one row): check, problem, element and what it clashes with (category, family/type, id, mark), " +
+        "level, the 'where' parameter, and for a pipe, conduit, duct or manhole through a slab or wall " +
+        "whether that element has an opening for it: no opening, an opening void near that doesn't cut it, or the item " +
+        "running outside the opening), and with bcf one or more BCF files holding every clash. Every " +
+        "run gets its own file names. Void families are checked with their voids rebuilt; in-place families whose geometry " +
+        "Revit doesn't expose are listed as not checkable.";
     public string PropertiesJson => """
     {
-      "set_a": {"type": "object", "properties": {"source": {"type": "string", "description": "'model' or a link name."}, "categories": {"type": "array", "items": {"type": "string"}}}, "required": ["categories"]},
-      "set_b": {"type": "object", "properties": {"source": {"type": "string"}, "categories": {"type": "array", "items": {"type": "string"}}}, "description": "Default: same as set_a (clashes inside one set)."},
+      "set_a": {"type": "object", "properties": {
+        "source": {"type": "string", "description": "'model' (default) or a link name."},
+        "sources": {"type": "array", "items": {"type": "string"}, "description": "Several at once, e.g. ['EL', 'TL'] or ['model', 'EL']."},
+        "categories": {"type": "array", "items": {"type": "string"}, "description": "Category names, or the groups 'structure' (foundations/piles, columns, framing, floors, walls), 'pipes' (pipes, fittings, accessories, flex pipes) or 'all' (every model category; the default for a link)."}}},
+      "set_b": {"type": "object", "properties": {"source": {"type": "string"}, "sources": {"type": "array", "items": {"type": "string"}}, "categories": {"type": "array", "items": {"type": "string"}}}, "description": "Default: same as set_a (clashes inside one set)."},
+      "checks": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "set_a": {"type": "object"}, "set_b": {"type": "object"}}, "required": ["set_a"]}, "description": "Several checks in one run instead of set_a/set_b; each gets its own sheet (and BCF). The other options apply to all."},
+      "where": {"type": "object", "properties": {"parameter": {"type": "string"}, "values": {"type": "array", "items": {"type": "string"}}}, "required": ["parameter", "values"], "description": "Only elements whose parameter (instance or type) has one of these values, e.g. {parameter: 'Berth Number', values: ['3', '4']} ('09' = '9' = 'Berth 9'). Elements without the parameter (links, pipes) are kept where they meet the plan area of the matching elements, and their clashes count only inside it."},
+      "scope_box": {"type": "string", "description": "Only elements and clashes inside this scope box (by name), in plan."},
+      "by_design": {"type": "array", "items": {"type": "string", "enum": ["pile_casing", "pile_blinding", "pile_embed", "dredge_level", "opening_tight"]}, "description": "Pairs left out as by design and listed on the 'By design' sheet: pile in its own casing, pile through blinding, pile head up to pile_embed into the slab above, anything against a dredge/seabed level floor, a pipe/conduit/duct in its slab opening with a tight fit (under opening_fit). Default all; [] reports them as clashes."},
+      "opening_fit": {"type": "number", "description": "A service beside an opening that cuts the slab, running less than this into concrete, is a tight fit (project units, default 50 mm)."},
+      "pile_embed": {"type": "number", "description": "How far a pile head goes into its slab by design, project units (default 100 mm)."},
+      "pair_parameter": {"type": "string", "description": "The parameter pairing a pile with its own casing (default 'Column Location Mark')."},
       "clearance": {"type": "number", "description": "Also report elements closer than this (by bounding box), project units. Default 0 = hard clashes only."},
       "min_overlap": {"type": "number", "description": "Ignore overlaps thinner than this, project units (default 10 mm)."},
       "level": {"type": "string", "description": "Only elements whose box spans this level's height band (this level up to the next)."},
-      "limit": {"type": "integer", "description": "Max clashes to report (default 1000)."},
-      "bcf": {"type": "boolean", "description": "Also write a BCF file with one issue per clash (first 200)."},
+      "limit": {"type": "integer", "description": "Max clashes per check (default 20000)."},
+      "bcf": {"type": "boolean", "description": "Also write BCF files with one issue per clash: every clash, split in files of bcf_per_file."},
+      "bcf_per_file": {"type": "integer", "description": "Issues per BCF file (default 500)."},
+      "csv": {"type": "boolean", "description": "Also write a CSV per check (the .xlsx is always written)."},
       "folder": {"type": "string"},
       "voids": {"type": "string", "enum": ["rebuild", "skip"], "description": "Void family instances (unattached voids): 'rebuild' (default) rebuilds their voids as solids from the family and reports elements running into a void that doesn't cut them (kind 'void'); 'skip' leaves voids out. In-place voids can't be read and are listed as not checkable."}
     }
     """;
-    public string[] Required => ["set_a"];
+    public string[] Required => [];
     public bool ModifiesModel => false;
+
+    private sealed record Spec(string Name, List<string> SourcesA, List<string> CatsA, List<string> SourcesB, List<string> CatsB, bool Same);
+
+    private static (List<string> sources, List<string> cats) ReadSet(JsonElement e)
+    {
+        var sources = new List<string>();
+        if (e.TryGetProperty("sources", out var ss) && ss.ValueKind == JsonValueKind.Array) sources.AddRange(ss.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Trim().Length > 0));
+        if (e.TryGetProperty("source", out var s) && s.GetString() is { Length: > 0 } one && !sources.Contains(one, StringComparer.OrdinalIgnoreCase)) sources.Add(one);
+        if (sources.Count == 0) sources.Add("model");
+        var cats = e.TryGetProperty("categories", out var c) && c.ValueKind == JsonValueKind.Array ? c.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
+        if (cats.Count == 0 && sources.All(IsHost))
+            throw new ArgumentException("Give the categories to check in this model, e.g. ['structure'], ['pipes'] or ['Structural Framing', 'Ducts'].");
+        return (sources, ClashMath.Expand(cats));
+    }
+
+    private static bool IsHost(string source) =>
+        string.Equals(source, "model", StringComparison.OrdinalIgnoreCase) || string.Equals(source, "host", StringComparison.OrdinalIgnoreCase);
+
+    private static Spec ReadSpec(JsonElement a, JsonElement? b, string name)
+    {
+        var (sa, ca) = ReadSet(a);
+        var (sb, cb) = b is { } bb ? ReadSet(bb) : (sa, ca);
+        var same = sa.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).SequenceEqual(sb.OrderBy(x => x, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)
+                   && ca.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).SequenceEqual(cb.OrderBy(x => x, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+        return new Spec(name, sa, ca, sb, cb, same);
+    }
+
+    private static string Describe(List<string> sources, List<string> cats) =>
+        string.Join(" + ", sources.Select(s => IsHost(s) ? "this model" : s)) + " (" + (cats.SequenceEqual([ClashMath.All]) ? "all categories" : string.Join(", ", cats)) + ")";
+
+    /// <summary>A parameter's text on the element or its type ("" when neither has it filled).</summary>
+    internal static string? ParamText(Element e, string name)
+    {
+        var p = e.LookupParameter(name) ?? (e.Document.GetElement(e.GetTypeId()) is { } t ? t.LookupParameter(name) : null);
+        if (p is null) return null;
+        return (p.StorageType == StorageType.String ? p.AsString() : p.AsValueString()) ?? "";
+    }
+
+    private static readonly BuiltInParameter[] LevelParams =
+    [
+        BuiltInParameter.FAMILY_LEVEL_PARAM, BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM, BuiltInParameter.SCHEDULE_LEVEL_PARAM,
+        BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.RBS_START_LEVEL_PARAM, BuiltInParameter.LEVEL_PARAM,
+    ];
+
+    internal static string LevelName(Element e)
+    {
+        var id = e.LevelId;
+        if (id is null || id == ElementId.InvalidElementId)
+            id = LevelParams.Select(bip => e.get_Parameter(bip)?.AsElementId()).FirstOrDefault(x => x is not null && x != ElementId.InvalidElementId);
+        return id is null ? "" : e.Document.GetElement(id)?.Name ?? "";
+    }
+
+    private static (string family, string type, long typeId) TypeOf(Element e)
+    {
+        if (e is FamilyInstance fi) return (fi.Symbol.FamilyName, fi.Symbol.Name, fi.Symbol.Id.Value);
+        var t = e.Document.GetElement(e.GetTypeId()) as ElementType;
+        return (t?.FamilyName ?? "", t?.Name ?? e.Name ?? "", t?.Id.Value ?? -1);
+    }
 
     public ToolResult Execute(UIApplication app, ToolArgs args)
     {
         var doc = app.ActiveUIDocument.Document;
-        (string source, List<string> cats) Set(JsonElement e) => (
-            e.TryGetProperty("source", out var s) ? s.GetString() ?? "model" : "model",
-            e.TryGetProperty("categories", out var c) ? c.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : []);
-        var a = Set(args.Raw["set_a"]);
-        var b = args.Has("set_b") ? Set(args.Raw["set_b"]) : a;
-        if (b.cats.Count == 0) b.cats = a.cats;
-        var same = string.Equals(a.source, b.source, StringComparison.OrdinalIgnoreCase) && a.cats.OrderBy(x => x).SequenceEqual(b.cats.OrderBy(x => x));
+        var specs = new List<Spec>();
+        if (args.Has("checks"))
+        {
+            var k = 0;
+            foreach (var c in args.Array("checks"))
+            {
+                k++;
+                if (!c.TryGetProperty("set_a", out var ca)) throw new ArgumentException($"Check {k} has no set_a.");
+                var name = c.TryGetProperty("name", out var n) && n.GetString() is { Length: > 0 } nn ? nn : $"Check {k}";
+                specs.Add(ReadSpec(ca, c.TryGetProperty("set_b", out var cb) ? cb : null, name));
+            }
+            if (specs.Count == 0) throw new ArgumentException("checks is empty.");
+        }
+        else if (args.Has("set_a")) specs.Add(ReadSpec(args.Raw["set_a"], args.Has("set_b") ? args.Raw["set_b"] : null, "Clashes"));
+        else throw new ArgumentException("Give set_a (and set_b), or checks.");
+        // Sheet names must differ: "Check 1" twice gets "Check 1 2".
+        var names = OfficeXlsx.SheetNames(specs.Select(s => new OfficeXlsx.Sheet(s.Name, "", [], [], [], [], false)));
+        specs = specs.Select((s, i) => s with { Name = names[i] }).ToList();
+
         var clearance = args.OptDouble("clearance") is { } cl ? RevitHelpers.ToInternal(doc, cl) : 0;
         var minOverlap = args.OptDouble("min_overlap") is { } mo ? RevitHelpers.ToInternal(doc, mo) : 10 / 304.8;
-        var limit = (int)(args.OptLong("limit") ?? 1000);
+        var limit = (int)(args.OptLong("limit") ?? 20000);
         if (limit < 1) throw new ArgumentException("limit must be at least 1.");
+        var rules = args.Has("by_design") ? args.StringList("by_design") : ClashMath.ByDesignRules.ToList();
+        foreach (var r in rules)
+            if (!ClashMath.ByDesignRules.Contains(r)) throw new ArgumentException($"by_design '{r}' is not one of: {string.Join(", ", ClashMath.ByDesignRules)}.");
+        var pairParameter = args.OptString("pair_parameter") ?? "Column Location Mark";
+        var openingFit = args.OptDouble("opening_fit") is { } of ? RevitHelpers.ToInternal(doc, of) : 50 / 304.8;
+        var embed = args.OptDouble("pile_embed") is { } pe ? RevitHelpers.ToInternal(doc, pe) : 100 / 304.8;
 
-        var setA = Sources.Collect(doc, a.source, a.cats);
-        var meshOnly = 0;
-        var setB = same ? setA : Sources.Collect(doc, b.source, b.cats);
+        // Elements of each source and category, read once for all checks (and their solids kept between checks).
+        var cache = new Dictionary<string, List<Placed>>(StringComparer.OrdinalIgnoreCase);
+        List<Placed> Collect(List<string> sources, List<string> cats)
+        {
+            var list = new List<Placed>();
+            foreach (var s in sources)
+                foreach (var c in cats)
+                {
+                    var key = (IsHost(s) ? "model" : s) + "|" + c;
+                    if (!cache.TryGetValue(key, out var got)) cache[key] = got = Sources.Collect(doc, s, [c]);
+                    list.AddRange(got);
+                }
+            return list.Distinct().ToList();
+        }
+        var sets = specs.Select(s => (a: Collect(s.SourcesA, s.CatsA), b: s.Same ? null : Collect(s.SourcesB, s.CatsB))).ToList();
+        var everything = cache.Values.SelectMany(x => x).Distinct().ToList();
+
+        // Level band.
+        Func<Placed, bool> inLevel = _ => true;
         if (args.OptString("level") is { } levelName)
         {
             var level = RevitHelpers.FindLevel(doc, levelName);
             var above = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().Where(l => l.ProjectElevation > level.ProjectElevation + 0.1)
                 .Select(l => l.ProjectElevation).DefaultIfEmpty(level.ProjectElevation + 30).Min();
-            bool In(Placed p) => p.Max.Z > level.ProjectElevation && p.Min.Z < above;
-            setA = setA.Where(In).ToList();
-            setB = same ? setA : setB.Where(In).ToList();
+            inLevel = p => p.Max.Z > level.ProjectElevation && p.Min.Z < above;
         }
+
+        // Scope box (plan).
+        (double x0, double y0, double x1, double y1)? scope = null;
+        if (args.OptString("scope_box") is { } scopeName)
+        {
+            var boxes = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_VolumeOfInterest).WhereElementIsNotElementType().ToList();
+            var sbx = boxes.FirstOrDefault(b => string.Equals(b.Name, scopeName, StringComparison.OrdinalIgnoreCase))
+                      ?? throw new ArgumentException($"No scope box is called '{scopeName}'." + (boxes.Count > 0 ? " Scope boxes: " + string.Join(", ", boxes.Select(b => b.Name).OrderBy(n => n).Take(20)) + "." : " This model has none."));
+            var bb = sbx.get_BoundingBox(null);
+            scope = (bb.Min.X, bb.Min.Y, bb.Max.X, bb.Max.Y);
+        }
+        bool InScope(Placed p) => scope is not { } s || p.Max.X >= s.x0 && p.Min.X <= s.x1 && p.Max.Y >= s.y0 && p.Min.Y <= s.y1;
+
+        // Parameter filter: elements with the parameter must match; the rest count only inside the matching ones' plan area.
+        string whereParameter = "";
+        var areas = new List<(double x0, double y0, double x1, double y1)>();
+        if (args.Has("where"))
+        {
+            var w = args.Raw["where"];
+            whereParameter = w.TryGetProperty("parameter", out var wp) ? wp.GetString() ?? "" : "";
+            var values = w.TryGetProperty("values", out var wv) && wv.ValueKind == JsonValueKind.Array ? wv.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetRawText() : x.GetString() ?? "").Where(x => x.Trim().Length > 0).ToList() : [];
+            if (whereParameter.Trim().Length == 0 || values.Count == 0) throw new ArgumentException("where needs a parameter and its values, e.g. {parameter: 'Berth Number', values: ['3', '4']}.");
+            var found = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            void Mark(Placed p)
+            {
+                if (p.Value is not null) return;
+                var t = ParamText(p.Element, whereParameter);
+                p.Value = t ?? "";
+                p.Match = t is { } tt && tt.Trim().Length > 0 ? BerthStatusMath.ValueMatches(tt, values) : null;
+                if (t is { Length: > 0 } && found.Count < 40) found.Add(t.Trim());
+            }
+            foreach (var p in everything) Mark(p);
+            var matched = everything.Where(p => p.Match == true).ToList();
+            if (matched.Count == 0)
+            {
+                // The checks hold no element with the parameter (e.g. a link against pipes): this model's structure gives the area.
+                foreach (var c in ClashMath.Structure)
+                {
+                    List<Placed> more;
+                    try { more = Sources.Collect(doc, "model", [c]); } catch (ArgumentException) { continue; }
+                    foreach (var p in more) Mark(p);
+                    matched.AddRange(more.Where(p => p.Match == true));
+                }
+            }
+            if (matched.Count == 0)
+                throw new ArgumentException($"No element has {whereParameter} = {string.Join(" or ", values)}." +
+                    (found.Count > 0 ? $" Values found: {string.Join(", ", found)}." : $" No element in the checks has a filled '{whereParameter}' parameter."));
+            // One area per value (e.g. a berth each), so the gap between two berths is not in it.
+            foreach (var g in matched.GroupBy(p => p.Value!.Trim(), StringComparer.OrdinalIgnoreCase))
+                areas.Add((g.Min(p => p.Min.X), g.Min(p => p.Min.Y), g.Max(p => p.Max.X), g.Max(p => p.Max.Y)));
+        }
+        bool InArea(double x0, double y0, double x1, double y1) => areas.Count == 0 || areas.Any(a => x1 >= a.x0 && x0 <= a.x1 && y1 >= a.y0 && y0 <= a.y1);
+        bool Keep(Placed p) => inLevel(p) && InScope(p) && (whereParameter.Length == 0 || p.Match == true || p.Match is null && InArea(p.Min.X, p.Min.Y, p.Max.X, p.Max.Y));
+        bool PointKept(Placed a, Placed b, XYZ at) =>
+            (scope is not { } s || at.X >= s.x0 && at.X <= s.x1 && at.Y >= s.y0 && at.Y <= s.y1)
+            && (whereParameter.Length == 0 || a.Match == true || b.Match == true || InArea(at.X, at.Y, at.X, at.Y));
+
         // Voids and in-place families, handled up front instead of giving wrong or empty results.
         var voidMode = args.OptString("voids") ?? "rebuild";
         var notCheckable = new List<string>(); var voidsRebuilt = 0; var voidProblems = new List<string>();
         var voidSession = new VoidSolids.Session(); var voidsCapped = new HashSet<long>();
+        var prepared = new Dictionary<Placed, List<Placed>>();
         List<Placed> Prepare(List<Placed> set)
         {
             var kept = new List<Placed>();
-            foreach (var p in set)
+            foreach (var p in set.Where(Keep))
             {
+                if (prepared.TryGetValue(p, out var done)) { kept.AddRange(done); continue; }
+                var mine = new List<Placed>();
+                prepared[p] = mine;
                 if (InPlace.Is(p.Element) && p.Solids().Count == 0)
                 {
                     if (notCheckable.Count < 100) notCheckable.Add($"{p.Describe()}: {InPlace.Short} (an in-place void or solid can't be clash-checked; check it in Revit or Navisworks)");
                     continue;
                 }
-                kept.Add(p);
-                if (p.Element is FamilyInstance fi && !InPlace.Is(fi) && InstanceVoidCutUtils.IsVoidInstanceCuttingElement(fi))
+                mine.Add(p);
+                if (p.Element is FamilyInstance fi && !InPlace.Is(fi) && InstanceVoidCutUtils.IsVoidInstanceCuttingElement(fi) && voidMode != "skip")
                 {
-                    if (voidMode == "skip") continue;
-                    if (Bridge.Jobs.CancelRequested) throw new OperationCanceledException("Stopped on request (cancel_job).");
+                    CancelPoint.ThrowIfRequested();
                     var solids = VoidSolids.Rebuild(doc, fi, voidSession, out var why, out var capped);
                     if (capped) voidsCapped.Add(fi.Id.Value);
-                    if (solids is null) { if (!capped && voidProblems.Count < 30) voidProblems.Add($"{p.Describe()}: {why}"); continue; }
-                    if (!p.Transform.IsIdentity) solids = solids.Select(x => SolidUtils.CreateTransformed(x, p.Transform)).ToList();
-                    if (p.Solids().Count == 0) kept.Remove(p); // a void-only family: only its rebuilt void takes part
-                    kept.Add(Placed.ForVoid(p, solids));
-                    voidsRebuilt++;
+                    if (solids is null) { if (!capped && voidProblems.Count < 30) voidProblems.Add($"{p.Describe()}: {why}"); }
+                    else
+                    {
+                        if (!p.Transform.IsIdentity) solids = solids.Select(x => SolidUtils.CreateTransformed(x, p.Transform)).ToList();
+                        if (p.Solids().Count == 0) mine.Remove(p); // a void-only family: only its rebuilt void takes part
+                        var v = Placed.ForVoid(p, solids); v.Value = p.Value; v.Match = p.Match;
+                        mine.Add(v);
+                        voidsRebuilt++;
+                    }
                 }
+                kept.AddRange(mine);
             }
             return kept;
         }
-        setA = Prepare(setA);
-        setB = same ? setA : Prepare(setB);
 
-        var index = new BoxIndex<Placed>(10);
-        foreach (var p in setB) index.Add(p, p.Min, p.Max);
-
-        var clashes = new List<(Placed a, Placed b, string kind, double depth, XYZ at)>();
-        var seen = new HashSet<string>();
-        var checkedPairs = 0; var solidFailures = 0; var truncated = false;
-        foreach (var pa in setA)
+        var unit = RevitHelpers.LengthUnitLabel(doc);
+        double U(double v) => Math.Round(RevitHelpers.FromInternal(doc, v), 1);
+        ClashMath.Side SideOf(Placed p)
         {
-            foreach (var pb in index.Overlapping(pa.Min, pa.Max, clearance))
-            {
-                if (pa.Key == pb.Key) continue;
-                var pair = string.CompareOrdinal(pa.Key, pb.Key) < 0 ? pa.Key + "|" + pb.Key : pb.Key + "|" + pa.Key;
-                if (!seen.Add(pair) || Related(pa, pb)) continue;
-                if (++checkedPairs > 200000) { truncated = true; break; }
-                // Overlap of the boxes, to skip touching faces and to place the clash.
-                var lo = new XYZ(Math.Max(pa.Min.X, pb.Min.X), Math.Max(pa.Min.Y, pb.Min.Y), Math.Max(pa.Min.Z, pb.Min.Z));
-                var hi = new XYZ(Math.Min(pa.Max.X, pb.Max.X), Math.Min(pa.Max.Y, pb.Max.Y), Math.Min(pa.Max.Z, pb.Max.Z));
-                var boxDepth = Math.Min(hi.X - lo.X, Math.Min(hi.Y - lo.Y, hi.Z - lo.Z));
-                if (boxDepth >= minOverlap)
-                {
-                    if (pa.Solids().Count == 0 || pb.Solids().Count == 0) meshOnly++;
-                    var (hit, depth, at, failed) = Hard(pa, pb, minOverlap);
-                    if (failed) solidFailures++;
-                    if (hit) { clashes.Add((pa, pb, pa.IsVoid || pb.IsVoid ? "void" : "hard", depth, at)); if (clashes.Count >= limit) break; continue; }
-                }
-                // Clearance: boxes apart but closer than the clearance (touching faces like a wall on a slab don't count).
-                if (clearance > 0 && boxDepth < -1 / 304.8 && !pa.IsVoid && !pb.IsVoid)
-                    clashes.Add((pa, pb, "clearance", 0, (lo + hi) / 2));
-                if (clashes.Count >= limit) break;
-            }
-            if (!same) pa.Release();
-            if (clashes.Count >= limit || truncated) break;
+            var (fam, type, typeId) = TypeOf(p.Element);
+            return new ClashMath.Side(p.Element.Category?.Name ?? "", fam, type, typeId, ParamText(p.Element, pairParameter) ?? "", p.Source, p.Min.X, p.Min.Y, p.Max.X, p.Max.Y, p.Min.Z, p.Max.Z);
+        }
+        ClashMath.Item ItemOf(Placed p)
+        {
+            var (fam, type, _) = TypeOf(p.Element);
+            return new ClashMath.Item((p.IsVoid ? "void of " : "") + (p.Element.Category?.Name ?? ""), fam.Length > 0 ? $"{fam}: {type}" : type,
+                p.Element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() ?? "", LevelName(p.Element), p.Value ?? "", p.InHost ? "this model" : p.Source, p.Element.Id.Value);
         }
 
+        var results = new List<(Spec spec, ClashMath.Check check, List<(Placed a, Placed b, string kind)> pairs, int setA, int setB, bool truncated, bool atLimit, int fallbacks, int meshOnly)>();
+        foreach (var (spec, (rawA, rawB)) in specs.Zip(sets, (s, x) => (s, x)))
+        {
+            CancelPoint.ThrowIfRequested();
+            var setA = Prepare(rawA);
+            var setB = spec.Same ? setA : Prepare(rawB!);
+            var index = new BoxIndex<Placed>(10);
+            foreach (var p in setB) index.Add(p, p.Min, p.Max);
 
+            var rows = new List<ClashMath.Row>(); var skipped = new List<ClashMath.Row>(); var pairs = new List<(Placed, Placed, string)>();
+            var seen = new HashSet<string>();
+            int checkedPairs = 0, solidFailures = 0, meshOnly = 0; var truncated = false;
+            var tol = 5 / 304.8;
+            ClashMath.Row RowOf(Placed a, Placed b, string kind, double depth, XYZ at, string note = "") =>
+                new(kind, ItemOf(a), ItemOf(b), U(depth), U(at.X), U(at.Y), U(at.Z), note);
+            foreach (var pa in setA)
+            {
+                if (Bridge.Jobs.CancelRequested) throw new OperationCanceledException("Stopped on request (cancel_job).");
+                foreach (var pb in index.Overlapping(pa.Min, pa.Max, clearance))
+                {
+                    if (pa.Key == pb.Key) continue;
+                    var pair = string.CompareOrdinal(pa.Key, pb.Key) < 0 ? pa.Key + "|" + pb.Key : pb.Key + "|" + pa.Key;
+                    if (!seen.Add(pair) || Related(pa, pb)) continue;
+                    if (++checkedPairs > 200000) { truncated = true; break; }
+                    // Overlap of the boxes, to skip touching faces and to place the clash.
+                    var lo = new XYZ(Math.Max(pa.Min.X, pb.Min.X), Math.Max(pa.Min.Y, pb.Min.Y), Math.Max(pa.Min.Z, pb.Min.Z));
+                    var hi = new XYZ(Math.Min(pa.Max.X, pb.Max.X), Math.Min(pa.Max.Y, pb.Max.Y), Math.Min(pa.Max.Z, pb.Max.Z));
+                    var boxDepth = Math.Min(hi.X - lo.X, Math.Min(hi.Y - lo.Y, hi.Z - lo.Z));
+                    if (boxDepth >= minOverlap)
+                    {
+                        // By design (a pile in its own casing, a pile through blinding): listed, not checked as a clash.
+                        if (rules.Count > 0 && !pa.IsVoid && !pb.IsVoid && ClashMath.ByDesign(SideOf(pa), SideOf(pb), rules, tol, embed) is { } why)
+                        {
+                            if (PointKept(pa, pb, (lo + hi) / 2) && skipped.Count < limit) skipped.Add(RowOf(pa, pb, "hard", boxDepth, (lo + hi) / 2, why));
+                            continue;
+                        }
+                        if (pa.Solids().Count == 0 || pb.Solids().Count == 0) meshOnly++;
+                        var (hit, depth, at, failed) = Hard(pa, pb, minOverlap);
+                        if (failed) solidFailures++;
+                        if (hit)
+                        {
+                            if (PointKept(pa, pb, at))
+                            {
+                                var kind = pa.IsVoid || pb.IsVoid ? "void" : "hard";
+                                var opening = kind == "hard" ? OpeningAt(doc, pa, pb, at, depth, openingFit) : "";
+                                if (opening == ClashMath.TightOpening && rules.Contains(ClashMath.OpeningTight))
+                                { if (skipped.Count < limit) skipped.Add(RowOf(pa, pb, kind, depth, at, ClashMath.OpeningTight) with { Opening = opening }); }
+                                else
+                                {
+                                    // The service first, so one pipe through several slabs is one line of the workbook.
+                                    var (sa, sb) = opening.Length > 0 && ClashMath.Services.Contains(pb.Element.Category?.Name ?? "", StringComparer.OrdinalIgnoreCase) ? (pb, pa) : (pa, pb);
+                                    rows.Add(RowOf(sa, sb, kind, depth, at) with { Opening = opening }); pairs.Add((pa, pb, kind));
+                                }
+                            }
+                            if (rows.Count >= limit) break;
+                            continue;
+                        }
+                    }
+                    // Clearance: boxes apart but closer than the clearance (touching faces like a wall on a slab don't count).
+                    if (clearance > 0 && boxDepth < -1 / 304.8 && !pa.IsVoid && !pb.IsVoid && PointKept(pa, pb, (lo + hi) / 2))
+                    { rows.Add(RowOf(pa, pb, "clearance", 0, (lo + hi) / 2)); pairs.Add((pa, pb, "clearance")); }
+                    if (rows.Count >= limit) break;
+                }
+                if (rows.Count >= limit || truncated) break;
+            }
+            var notes = new List<string>();
+            if (truncated) notes.Add("Stopped after 200,000 candidate pairs; narrow by where, level or categories.");
+            else if (rows.Count >= limit) notes.Add($"Stopped at the limit of {limit} clashes.");
+            if (solidFailures > 0) notes.Add($"{solidFailures} pairs were judged by their boxes because Revit couldn't intersect their solids.");
+            var check = new ClashMath.Check(spec.Name, spec.Same ? Describe(spec.SourcesA, spec.CatsA) + " against itself" : Describe(spec.SourcesA, spec.CatsA) + " against " + Describe(spec.SourcesB, spec.CatsB),
+                rows, skipped, string.Join(" ", notes));
+            results.Add((spec, check, pairs, setA.Count, setB.Count, truncated, rows.Count >= limit, solidFailures, meshOnly));
+        }
+
+        // Files: every run its own names (bug 146: two runs in the same minute wrote one file name and one was lost).
         var folder = OutputPaths.Checked(args.OptString("folder")) ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SketchProMax");
         Directory.CreateDirectory(folder);
-        var file = Path.Combine(folder, $"{doc.Title} - Clashes {DateTime.Now:yyyy-MM-dd HHmm}.csv");
-        string Csv(string s) => s.IndexOfAny([',', '"', '\n']) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
-        string N(double v) => Math.Round(RevitHelpers.FromInternal(doc, v), 1).ToString(CultureInfo.InvariantCulture);
-        var sb = new StringBuilder("No,Kind,Element A,Source A,Id A,Element B,Source B,Id B,Overlap,X,Y,Z\n");
-        var i = 0;
-        foreach (var c in clashes)
-            sb.AppendLine(string.Join(",", ++i, c.kind, Csv(c.a.Describe()), Csv(c.a.Source), c.a.Element.Id.Value, Csv(c.b.Describe()), Csv(c.b.Source), c.b.Element.Id.Value,
-                N(c.depth), N(c.at.X), N(c.at.Y), N(c.at.Z)));
-        File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
-
-        string? bcf = null;
-        if (args.OptBool("bcf") && clashes.Count > 0)
-        {
-            var issues = clashes.Take(200).Select((c, k) => new
+        var now = DateTime.Now;
+        var stem = ClashMath.Stem(doc.Title, specs.Count == 1 && specs[0].Name != "Clashes" ? specs[0].Name : null, now);
+        var file = ClashMath.UniqueFile(folder, stem, ".xlsx");
+        var title = $"{doc.Title} clash check {now:yyyy-MM-dd HH:mm}" + (whereParameter.Length > 0 ? $" ({whereParameter} filter)" : "");
+        OfficeXlsx.Write(file, title, ClashMath.Workbook(results.Select(r => r.check).ToList(), whereParameter, unit, title));
+        var csvFiles = new List<string>();
+        if (args.OptBool("csv"))
+            foreach (var r in results)
             {
-                title = $"Clash {k + 1}: {c.a.Element.Category?.Name} / {c.b.Element.Category?.Name}",
-                description = $"{c.kind} clash between {c.a.Describe()} and {c.b.Describe()}.",
-                element_ids = new[] { c.a, c.b }.Where(p => p.InHost).Select(p => p.Element.Id.Value).ToArray(),
-            });
-            var raw = JsonSerializer.SerializeToElement(new { issues, folder, file_name = $"{doc.Title} - Clashes {DateTime.Now:yyyy-MM-dd HHmm}" });
-            var result = new ExportBcfTool().Execute(app, new ToolArgs(raw.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone())));
-            bcf = result.IsError ? "BCF not written: " + result.Text : result.Text;
+                var csv = ClashMath.UniqueFile(folder, ClashMath.Stem(doc.Title, r.spec.Name, now), ".csv");
+                File.WriteAllText(csv, ClashMath.Csv(r.check, whereParameter), new UTF8Encoding(true));
+                csvFiles.Add(csv);
+            }
+
+        var bcfFiles = new List<string>(); var bcfProblems = new List<string>();
+        if (args.OptBool("bcf"))
+        {
+            var perFile = (int)(args.OptLong("bcf_per_file") ?? 500);
+            foreach (var r in results)
+            {
+                var parts = ClashMath.Parts(r.pairs.Count, perFile);
+                for (var k = 0; k < parts.Count; k++)
+                {
+                    CancelPoint.ThrowIfRequested();
+                    var (start, count) = parts[k];
+                    var issues = r.pairs.Skip(start).Take(count).Select((c, j) => new
+                    {
+                        title = $"{r.spec.Name} clash {start + j + 1}: {c.a.Element.Category?.Name} / {c.b.Element.Category?.Name}",
+                        description = $"{c.kind} clash between {c.a.Describe()} and {c.b.Describe()}.",
+                        element_ids = new[] { c.a, c.b }.Where(p => p.InHost).Select(p => p.Element.Id.Value).Distinct().ToArray(),
+                    });
+                    var partStem = ClashMath.Stem(doc.Title, r.spec.Name + (parts.Count > 1 ? $" part {k + 1} of {parts.Count}" : ""), now);
+                    var name = Path.GetFileNameWithoutExtension(ClashMath.UniqueFile(folder, partStem, ".bcf"));
+                    var raw = JsonSerializer.SerializeToElement(new { issues, folder, file_name = name });
+                    var result = new ExportBcfTool().Execute(app, new ToolArgs(raw.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone())));
+                    if (result.IsError) bcfProblems.Add($"{r.spec.Name} part {k + 1}: {result.Text}");
+                    else bcfFiles.Add(JsonDocument.Parse(result.Text).RootElement.GetProperty("file").GetString() ?? Path.Combine(folder, name + ".bcf"));
+                }
+            }
         }
+
+        var one = results.Count == 1;
         return ToolResult.Ok(new
         {
-            clashes = clashes.Count, hard = clashes.Count(c => c.kind == "hard"), clearance = clashes.Count(c => c.kind == "clearance"),
-            setA = setA.Count, setB = setB.Count, file, bcf,
-            byCategories = clashes.GroupBy(c => $"{c.a.Element.Category?.Name} / {c.b.Element.Category?.Name}").Select(g => new { pair = g.Key, count = g.Count() }).OrderByDescending(g => g.count),
-            sample = clashes.Take(40).Select(c => new { kind = c.kind, a = c.a.Describe(), aId = c.a.InHost ? c.a.Element.Id.Value : (long?)null, b = c.b.Describe(), bId = c.b.InHost ? c.b.Element.Id.Value : (long?)null, overlap = N(c.depth) }),
-            note = truncated ? "Stopped after 200,000 candidate pairs; narrow by level or categories." : clashes.Count >= limit ? $"Stopped at the limit of {limit} clashes." : null,
-            geometryFallbacks = solidFailures > 0 ? $"{solidFailures} pairs were judged by their boxes because Revit couldn't intersect their solids." : null,
-            meshOnly = meshOnly > 0 ? $"{meshOnly} candidate pairs involved elements with no solids (meshes, e.g. from IFC) and can only clash by clearance." : null,
-            voids = clashes.Any(c => c.kind == "void") || voidsRebuilt > 0 || voidProblems.Count > 0 || voidsCapped.Count > 0 ? new
+            clashes = results.Sum(r => r.check.Clashes.Count),
+            skippedByDesign = results.Sum(r => r.check.Skipped.Count),
+            file,
+            csv = csvFiles.Count > 0 ? csvFiles : null,
+            bcf = bcfFiles.Count > 0 ? bcfFiles : null,
+            bcfProblems = bcfProblems.Count > 0 ? bcfProblems : null,
+            where = whereParameter.Length > 0 ? $"Only elements with {whereParameter} matching; elements without it counted inside the {areas.Count} matching area(s) in plan." : null,
+            checks = results.Select(r => new
+            {
+                name = r.spec.Name, compared = r.check.Compared,
+                clashes = r.check.Clashes.Count, hard = r.check.Clashes.Count(c => c.Kind == "hard"), clearance = r.check.Clashes.Count(c => c.Kind == "clearance"),
+                @void = r.check.Clashes.Count(c => c.Kind == "void"),
+                skippedByDesign = r.check.Skipped.GroupBy(s => ClashMath.Reason(s.Note)).Select(g => new { why = g.Key, count = g.Count() }),
+                setA = r.setA, setB = r.setB,
+                byCategories = r.check.Clashes.GroupBy(c => $"{c.A.Category} / {c.B.Category}").Select(g => new { pair = g.Key, count = g.Count() }).OrderByDescending(g => g.count).Take(one ? 20 : 8),
+                sample = r.check.Clashes.Take(one ? 30 : 8).Select(c => new { c.Kind, a = $"{c.A.Category} {c.A.Id} ({c.A.FamilyType}){(c.A.Source == "this model" ? "" : " in " + c.A.Source)}", b = $"{c.B.Category} {c.B.Id} ({c.B.FamilyType}){(c.B.Source == "this model" ? "" : " in " + c.B.Source)}", overlap = c.Overlap }),
+                note = r.check.Notes.Length > 0 ? r.check.Notes : null,
+                meshOnly = r.meshOnly > 0 ? $"{r.meshOnly} candidate pairs involved elements with no solids (meshes, e.g. from IFC) and can only clash by clearance." : null,
+            }),
+            voids = voidsRebuilt > 0 || voidProblems.Count > 0 || voidsCapped.Count > 0 || results.Any(r => r.check.Clashes.Any(c => c.Kind == "void")) ? new
             {
                 rebuilt = voidsRebuilt,
                 familiesOpened = voidSession.Opens,
@@ -325,9 +608,34 @@ public sealed class FindClashesTool : IRevitTool
                 meaning = "A 'void' clash is an element running into a void family's void that does not cut it (a void that cuts an element is by design and skipped).",
                 notRebuilt = voidProblems.Count > 0 ? voidProblems : null,
             } : null,
-            negativeSolidsSkipped = setA.Concat(setB).Distinct().Sum(p => p.NegativeSolids) is var neg and > 0 ? $"{neg} void/inside-out solids (negative volume) were left out of the boolean checks." : null,
+            negativeSolidsSkipped = everything.Sum(p => p.NegativeSolids) is var neg and > 0 ? $"{neg} void/inside-out solids (negative volume) were left out of the boolean checks." : null,
             notCheckable = notCheckable.Count > 0 ? notCheckable : null,
         });
+    }
+    /// <summary>
+    /// For a pipe, conduit, duct or manhole through a slab or wall of this model: whether that element has an opening for
+    /// it near the clash (a void family cutting it, or an opening hosted on it), as <see cref="ClashMath.OpeningResult"/>
+    /// says. "" for other pairs.
+    /// </summary>
+    internal static string OpeningAt(Document doc, Placed a, Placed b, XYZ at, double depth, double tight)
+    {
+        static bool In(Placed p, IReadOnlyList<string> cats) => p.Element.Category?.Name is { } n && cats.Contains(n, StringComparer.OrdinalIgnoreCase);
+        var (service, host) = In(a, ClashMath.Services) && In(b, ClashMath.Hosts) ? (a, b) : In(b, ClashMath.Services) && In(a, ClashMath.Hosts) ? (b, a) : (null, null);
+        if (service is null || host is null || !host.InHost) return "";
+        var r = 400 / 304.8;
+        var box = new BoundingBoxIntersectsFilter(new Outline(new XYZ(at.X - r, at.Y - r, at.Z - r), new XYZ(at.X + r, at.Y + r, at.Z + r)));
+        int cut = 0, near = 0;
+        foreach (var v in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).WherePasses(box).Cast<FamilyInstance>())
+        {
+            bool cuts;
+            try { cuts = InstanceVoidCutUtils.InstanceVoidCutExists(host.Element, v); }
+            catch (Autodesk.Revit.Exceptions.ArgumentException) { cuts = false; }
+            if (cuts) cut++;
+            else if (InstanceVoidCutUtils.IsVoidInstanceCuttingElement(v)) near++;
+        }
+        foreach (var o in new FilteredElementCollector(doc).OfClass(typeof(Opening)).WherePasses(box).Cast<Opening>())
+            if (o.Host?.Id == host.Element.Id) cut++; else near++;
+        return ClashMath.OpeningResult(cut, near, depth, tight);
     }
 
     /// <summary>Hosted in, joined to, or the same family nest as each other: overlap there is by design.</summary>
