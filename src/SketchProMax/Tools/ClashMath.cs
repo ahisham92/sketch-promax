@@ -148,7 +148,7 @@ internal static class ClashMath
 
     /// <summary>
     /// Pipes, conduits, ducts, cable trays and their fittings, and electrical/plumbing/mechanical equipment (manholes,
-    /// handholes): through a slab or wall they are fine where it has an opening for them (Ahmed 2026-12-09).
+    /// handholes): through a slab or wall they are fine where it has an opening for them (asked 2026-12-09).
     /// </summary>
     public static readonly IReadOnlyList<string> Services =
     [
@@ -197,7 +197,7 @@ internal static class ClashMath
     private static string Lower(string category) => category.Length == 0 ? "element" : category.ToLowerInvariant().TrimEnd('s');
 
     /// <summary>
-    /// The workbook Ahmed asked for (2026-12-09: "just an excel sheet with everything in it"): ONE sheet, one row per real
+    /// The workbook asked for (2026-12-09: "just an excel sheet with everything in it"): ONE sheet, one row per real
     /// clash. A pipe, conduit or manhole through several slab pieces is one row listing them all, with its deepest overlap.
     /// By-design pairs are not in it (the tool's answer counts them). Columns: check, problem, element, what it clashes
     /// with, level, the where parameter, overlap, location.
