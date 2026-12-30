@@ -197,8 +197,22 @@ internal static class ChatStore
         // holder's jobs as they are, never its own older copy (bug 167: an update in the other window dropped jobs 4 to 10).
         if (jobsHeldByThem && theirs.Jobs.Count > 0)
         {
+            // Theirs, plus any job only this copy has (never dropped).
+            var only = mine.Jobs.Where(j => theirs.Jobs.All(t => t.Number != j.Number)).ToList();
             mine.Jobs.Clear();
-            mine.Jobs.AddRange(theirs.Jobs);
+            mine.Jobs.AddRange(theirs.Jobs.Concat(only).OrderBy(j => j.Number));
+        }
+        else
+        {
+            // This window holds the jobs, but a job the other copy added while it held the chat is kept too (bug 189: after
+            // an update the window that took the chat back had an older list, and jobs 31 and 32 had no window to run them).
+            var newJobs = theirs.Jobs.Where(t => mine.Jobs.All(j => j.Number != t.Number)).ToList();
+            if (newJobs.Count > 0)
+            {
+                var all = mine.Jobs.Concat(newJobs).OrderBy(j => j.Number).ToList();
+                mine.Jobs.Clear();
+                mine.Jobs.AddRange(all);
+            }
         }
         static string Id(ChatItem i) => $"{i.Time.Ticks}|{i.Kind}|{i.Job}|{(i.Text ?? "").Length}";
         var have = new HashSet<string>(mine.Items.Select(Id), StringComparer.Ordinal);

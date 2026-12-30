@@ -160,8 +160,8 @@ internal static class BuildOnEarlierTests
         keep.Jobs.Add(new ChatJob { Number = 1, Key = "k1", Title = "mine" });
         ChatStore.MergeNewer(stale, holder, jobsHeldByThem: true);
         ChatStore.MergeNewer(keep, holder, jobsHeldByThem: false);
-        check("two windows (bug 167): a window that doesn't hold the chat writes the holder's jobs, never its older copy; the holder keeps its own",
-            stale.Jobs.Count == 2 && stale.Jobs[1].Title == "B4-6 ladders" && stale.Jobs[0].Title == "done" && keep.Jobs.Count == 1 && keep.Jobs[0].Title == "mine"
+        check("two windows (bug 167): a window that doesn't hold the chat writes the holder's jobs, never its older copy; the holder keeps its own, plus jobs only the other copy has (bug 189)",
+            stale.Jobs.Count == 2 && stale.Jobs[1].Title == "B4-6 ladders" && stale.Jobs[0].Title == "done" && keep.Jobs.Count == 2 && keep.Jobs[0].Title == "mine" && keep.Jobs[1].Title == "B4-6 ladders"
             && Read("src/SketchProMax/Chat/ChatStore.cs").Contains("MergeNewer(conversation, theirs, jobsHeldByThem: ChatLease.HeldElsewhere(conversation.File));"), "");
     }
 

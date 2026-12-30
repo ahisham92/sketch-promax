@@ -37,7 +37,7 @@ internal static class BriefRunsItselfTests
         check("brief runs itself: it waits for a busy chat or a pause, then runs the brief and logs it",
             sweep.Contains("if (_turn is not null) return;") && sweep.Contains("JobPause.On") && sweep.Contains("BriefChoice.RunBrief") && sweep.Contains("brief_ran_itself"), sweep);
         check("brief runs itself: the old version stops its sweep when it hands over or Revit closes",
-            pane.Contains("StopBriefSweep();\n        // Its jobs are cut off") && pane.Contains("_reportTimer?.Stop();\n            StopBriefSweep();"), "");
+            pane.Contains("pane.StopBriefSweep();") && pane.Contains("_reportTimer?.Stop();\n            StopBriefSweep();"), "");
         check("brief runs itself: Hold is kept with the card (it survives an update and another window)",
             brief.Contains("var held = item.Held;") && brief.Contains("held = item.Held = true; Save();"), "");
         check("no card while work is under way: StartBrief runs such a message as typed",
