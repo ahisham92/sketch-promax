@@ -68,15 +68,15 @@ internal static class IssueGate
         {
             // Read-only: progress per check on the job card; a stop ends the run between checks (nothing to undo).
             if (CancelPoint.Stop("Submit check", i, checking.Count)) CancelPoint.ThrowIfRequested("The submit check did not finish; nothing was submitted.");
-            checking.Step(app, i);
+            while (!checking.Step(app, i, 0)) { }
         }
         return checking.Finish(app);
     }
 
     /// <summary>
-    /// The same run as <see cref="Check"/>, one check at a time: <see cref="Checking.Step"/> for each, then
-    /// <see cref="Checking.Finish"/>. A caller that gives each its own Revit API call (export_pdf from the chat) keeps
-    /// Revit responsive between the checks.
+    /// The same run as <see cref="Check"/>, one check at a time: <see cref="Checking.Step"/> for each (until it says
+    /// done), then <see cref="Checking.Finish"/>. A caller that gives each step its own Revit API call (issue_check and
+    /// export_pdf from the chat, see <see cref="InSteps"/>) keeps Revit responsive between them.
     /// </summary>
     public static Checking Begin(UIApplication app, IReadOnlyList<ViewSheet> sheets, string? spec, string? boq, string folder)
     {
@@ -95,11 +95,49 @@ internal static class IssueGate
         return new Checking(run, store, spec ?? store.SpecChecklist, boq ?? store.BoqFile, folder);
     }
 
+    /// <summary>
+    /// The gate as a job's continuation (the chat's issue_check and export_pdf): every step its own Revit API call, so
+    /// Revit answers between them and no step holds it for more than a check (the overlap search goes in parts of about
+    /// <see cref="StepBudgetMs"/>). Null when <paramref name="stopping"/> said stop between steps. Each step is named as
+    /// the running Sketch ProMax call, so a freeze in it is put down to issue_check, not to Revit's last command.
+    /// </summary>
+    public static async Task<Run?> InSteps(Func<UIApplication, Checking> begin, Func<bool> stopping, string where = "the chat")
+    {
+        T Named<T>(UIApplication app, Func<T> work)
+        {
+            Revit.RunningCall.Begin(where, "issue_check", app.ActiveUIDocument?.Document?.Title, null);
+            try { return work(); }
+            finally { Revit.RunningCall.End(); }
+        }
+        var checking = await App.Dispatcher.InvokeAsync(app => Named(app, () => begin(app))).ConfigureAwait(false);
+        for (var i = 0; i < checking.Count; i++)
+        {
+            CancelPoint.Stop("Submit check", i, checking.Count);
+            for (var done = false; !done;)
+            {
+                if (stopping()) return null;
+                var step = i;
+                done = await App.Dispatcher.InvokeAsync(app => Named(app, () => checking.Step(app, step, StepBudgetMs))).ConfigureAwait(false);
+            }
+        }
+        return await App.Dispatcher.InvokeAsync(app => Named(app, () => checking.Finish(app))).ConfigureAwait(false);
+    }
+
+    /// <summary>Each check's findings, kept while the model is unchanged, for the next run (any job's) on this Revit.</summary>
+    internal static readonly IssueGateReuse Reuse = new();
+
+    /// <summary>How long one step of a check may hold Revit when run in steps (the overlap search of boq_check).</summary>
+    public const int StepBudgetMs = 1500;
+
     /// <summary>One run of the four checks in progress: what each found so far.</summary>
     internal sealed class Checking(Run run, IssueGateStore store, string? spec, string? boq, string folder)
     {
         public readonly Run Run = run;
         private readonly List<IssueGateMath.Finding> _findings = [];
+        private DoubleCounting? _overlaps;
+        private string? _keyBefore;
+        private int _from, _checksFrom, _notesFrom;
+        private System.Diagnostics.Stopwatch? _clock;
 
         public int Count => IssueGateMath.Tools.Length;
 
@@ -115,10 +153,47 @@ internal static class IssueGate
             Run.Checks.Add((tool, $"ran: {found?.Count ?? 0} finding(s)" + (note is null ? "" : "; " + note)));
         }
 
-        /// <summary>Runs check <paramref name="i"/> (0-based, in <see cref="IssueGateMath.Tools"/> order). On Revit's thread.</summary>
-        public void Step(UIApplication app, int i)
+        private static DateTime? Written(string? file)
         {
-            Bridge.Jobs.Report($"Submit check: {IssueGateMath.Tools[i]} ({i + 1} of {Count})");
+            try { return !string.IsNullOrWhiteSpace(file) && File.Exists(file) ? File.GetLastWriteTimeUtc(file) : null; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
+        }
+
+        /// <summary>The key check <paramref name="i"/>'s result is kept under now (null: can't be kept).</summary>
+        private string? KeyNow(Document doc, int i) => IssueGateReuse.Key(Run.ModelKey, Revit.ChangeTracker.Version(doc), IssueGateMath.Tools[i], i switch
+        {
+            1 => [(spec, Written(spec))],
+            2 => [(boq, Written(boq))],
+            // check_model also reads the exceptions saved for this model (check_model save_exceptions).
+            3 => [(CheckModelTool.ExceptionsFile(doc), Written(CheckModelTool.ExceptionsFile(doc)))],
+            _ => [],
+        });
+
+        /// <summary>
+        /// Runs check <paramref name="i"/> (0-based, in <see cref="IssueGateMath.Tools"/> order), or the next part of it.
+        /// True when the check is done. <paramref name="budgetMs"/> 0 runs it to the end in this call; otherwise the
+        /// overlap search of boq_check (the long part on a big model) stops after about that long and goes on at the
+        /// next call. A result kept from an earlier run on the unchanged model is used instead (<see cref="Reuse"/>).
+        /// On Revit's thread.
+        /// </summary>
+        public bool Step(UIApplication app, int i, int budgetMs)
+        {
+            var doc = app.ActiveUIDocument.Document;
+            var tool = IssueGateMath.Tools[i];
+            if (_overlaps is null)
+            {
+                Bridge.Jobs.Report($"Submit check: {tool} ({i + 1} of {Count})");
+                _keyBefore = KeyNow(doc, i);
+                if (Reuse.Find(Run.ModelKey, tool, _keyBefore, DateTime.Now) is { } kept)
+                {
+                    _findings.AddRange(kept.Findings);
+                    Run.Checks.Add((tool, kept.Outcome + $" (kept from {kept.At:HH:mm}: the model has not changed since)"));
+                    Run.Notes.AddRange(kept.Notes.Where(n => !Run.Notes.Contains(n)));
+                    return true;
+                }
+                (_from, _checksFrom, _notesFrom) = (_findings.Count, Run.Checks.Count, Run.Notes.Count);
+                _clock = System.Diagnostics.Stopwatch.StartNew();
+            }
             // One check crashing must not take the gate down: it shows as a check that could not run, which blocks.
             try
             {
@@ -139,21 +214,63 @@ internal static class IssueGate
                         break;
                     }
                     case 2:
-                    {
-                        var t = new BoqCheckTool();
-                        var file = !string.IsNullOrWhiteSpace(boq) && File.Exists(boq) ? boq : null;
-                        if (file is null) Run.Notes.Add("BOQ items not compared: no BOQ file is set for this model (boq_file); double counting was checked.");
-                        Ran(t.Name, Drafting.Call(app, t, file is null ? new { folder } : (object)new { boq_file = file, folder }), t.Found,
-                            file is null ? "double counting only (no BOQ file)" : null);
+                        if (!BoqStep(app, doc, budgetMs)) return false;
                         break;
-                    }
                     default: { var t = new CheckModelTool(); Ran(t.Name, Drafting.Call(app, t, new { folder }), t.Found); break; }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException && !Fatal(ex))
             {
-                Ran(IssueGateMath.Tools[i], ToolResult.Error($"{ex.GetType().Name}: {ex.Message}{Where(ex)}"), null);
+                _overlaps = null;
+                Ran(tool, ToolResult.Error($"{ex.GetType().Name}: {ex.Message}{Where(ex)}"), null);
             }
+            Done(doc, i);
+            return true;
+        }
+
+        /// <summary>boq_check: the BOQ items at once, then the overlap search in parts. True when done.</summary>
+        private bool BoqStep(UIApplication app, Document doc, int budgetMs)
+        {
+            var t = new BoqCheckTool();
+            if (_overlaps is null)
+            {
+                var file = !string.IsNullOrWhiteSpace(boq) && File.Exists(boq) ? boq : null;
+                if (file is null) Run.Notes.Add("BOQ items not compared: no BOQ file is set for this model (boq_file); double counting was checked.");
+                // The items here; the double counting below, so it can go in parts.
+                var r = Drafting.Call(app, t, file is null ? new { folder, double_counting = false } : (object)new { boq_file = file, folder, double_counting = false });
+                if (r.IsError) { Ran(t.Name, r, null); return true; }
+                _boqFound = t.Found ?? [];
+                _boqNote = file is null ? "double counting only (no BOQ file)" : null;
+                _overlaps = DoubleCounting.Start(doc);
+                if (budgetMs > 0) return false; // the first part of the search in the next call
+            }
+            var done = _overlaps.Advance(budgetMs);
+            if (!done)
+            {
+                Bridge.Jobs.Report($"Submit check: boq_check double counting, {_overlaps.Reached:N0} of {_overlaps.Count:N0} elements (3 of {Count})");
+                return false;
+            }
+            var found = _boqFound.Concat(_overlaps.Findings(t.Name)).ToList();
+            var skipped = _overlaps.SkippedInPlace > 0 ? $"{_overlaps.SkippedInPlace} in-place element(s) not checked for overlap" : null;
+            _overlaps = null;
+            Ran(t.Name, ToolResult.Ok(new { }), found, string.Join("; ", new[] { _boqNote, skipped }.Where(x => x is not null)) is { Length: > 0 } n ? n : null);
+            return true;
+        }
+
+        private List<IssueGateMath.Finding> _boqFound = [];
+        private string? _boqNote;
+
+        /// <summary>A check ended: kept for later runs if the model didn't change while it ran; a long one is logged.</summary>
+        private void Done(Document doc, int i)
+        {
+            var tool = IssueGateMath.Tools[i];
+            var outcome = Run.Checks.Skip(_checksFrom).Where(c => c.Tool == tool).Select(c => c.Outcome).LastOrDefault() ?? "ran";
+            if (!outcome.StartsWith("could not run", StringComparison.Ordinal))
+                Reuse.Keep(Run.ModelKey, tool, _keyBefore, KeyNow(doc, i),
+                    new IssueGateReuse.Kept("", _findings.Skip(_from).ToList(), outcome, Run.Notes.Skip(_notesFrom).ToList(), DateTime.Now));
+            if (_clock is { Elapsed.TotalSeconds: >= 10 } c)
+                ActivityLog.Note("issue_check_slow", $"The issue check's {tool} took {c.Elapsed.TotalSeconds:0} s on '{Run.Model}'");
+            _clock = null;
         }
 
         /// <summary>Maps the findings to the sheets, groups them with the acceptances and writes the report. On Revit's thread.</summary>
@@ -328,8 +445,52 @@ public sealed class IssueCheckTool : IRevitTool
         var sheets = IssueGate.Sheets(doc, args.StringList("sheet_numbers"), args.OptString("number_starts_with"));
         if (sheets.Count == 0) return ToolResult.Error("No sheets match. Give sheet_numbers or number_starts_with of the issue set.");
         var folder = OutputPaths.Checked(args.OptString("folder")) ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SketchProMax", "Issue check");
-        var run = IssueGate.Check(app, sheets, args.OptString("spec_checklist"), args.OptString("boq_file"), folder);
+        // From the chat: each check (and each part of the overlap search) its own Revit API call, so Revit stays usable
+        // while it runs (bug 160: in one call it held Revit 4.5 minutes at a time on a berths model).
+        if (Bridge.Jobs.CanContinue(Name) is { } job)
+        {
+            var chat = Bridge.Approvals.Call?.Chat;
+            var ids = sheets.Select(s => s.Id).ToList();
+            job.Continuation = InSteps(job, chat, ids, args, folder);
+            Bridge.Jobs.Report($"Submit check ({sheets.Count} sheet(s))");
+            return ToolResult.Ok(new
+            {
+                status = "checking", job = job.Id, sheets = sheets.Count,
+                next = $"The four checks run one by one, and Revit stays usable meanwhile. Call wait_for_job (job_id {job.Id}) for the result.",
+            });
+        }
+        return Answer(doc, IssueGate.Check(app, sheets, args.OptString("spec_checklist"), args.OptString("boq_file"), folder), args);
+    }
 
+    /// <summary>The chat's issue check as the job's continuation; ends the job.</summary>
+    private async Task<ToolResult> InSteps(Bridge.Job job, Bridge.JobControl? chat, List<ElementId> ids, ToolArgs args, string folder)
+    {
+        try
+        {
+            var run = await IssueGate.InSteps(app =>
+            {
+                var doc = app.ActiveUIDocument?.Document ?? throw new InvalidOperationException("No model is open in Revit any more.");
+                var sheets = ids.Select(id => doc.GetElement(id)).OfType<ViewSheet>().ToList();
+                if (sheets.Count != ids.Count) throw new InvalidOperationException("A sheet of the issue set was deleted, or another model is active now.");
+                return IssueGate.Begin(app, sheets, args.OptString("spec_checklist"), args.OptString("boq_file"), folder);
+            }, () => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
+            if (run is null) return ToolResult.Error($"{CancelPoint.Stopped}. The issue check did not finish.");
+            return await App.Dispatcher.InvokeAsync(app => Answer(app.ActiveUIDocument.Document, run, args)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Error($"The issue check stopped ({ex.GetType().Name}: {ex.Message}).");
+        }
+        finally
+        {
+            job.Finished = DateTime.UtcNow;
+            if (Bridge.Jobs.Running == job) Bridge.Jobs.Running = null;
+        }
+    }
+
+    /// <summary>Applies the acceptances asked for and gives the chat its answer. On Revit's thread.</summary>
+    private static ToolResult Answer(Document doc, IssueGate.Run run, ToolArgs args)
+    {
         var unknown = new List<string>();
         var accepted = 0;
         if (args.StringList("unaccept") is { Count: > 0 } reopen) IssueGate.Unaccept(doc, run, reopen);

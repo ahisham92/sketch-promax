@@ -115,6 +115,8 @@ internal static class FreezeWatch
                 Chat.AwaySummary.Watch(SwitchGate.SinceInput(), DateTime.UtcNow);
                 CloseForAutopilot();
                 var now = Read(_main);
+                // The freeze is logged when it ends, after our call has ended too: remember which of ours held Revit.
+                if (kind == Kind.NotResponding && OursNow() is { } ours) _oursSeen = ours;
                 if (now != kind)
                 {
                     if (kind != Kind.Responding && shown) Log(kind, DateTime.Now - since, opened: true);
@@ -123,6 +125,7 @@ internal static class FreezeWatch
                     kind = now;
                     since = DateTime.Now;
                     shown = false;
+                    _oursSeen = kind == Kind.NotResponding ? OursNow() : null;
                     Current = (kind, since);
                 }
                 else if (kind == Kind.NotResponding && Chat.Autopilot.Unattended && DateTime.Now - _hangChecked >= TimeSpan.FromSeconds(30))
@@ -140,6 +143,9 @@ internal static class FreezeWatch
     }
 
     private static DateTime _blockedSince = DateTime.MaxValue, _hangChecked;
+
+    /// <summary>The Sketch ProMax call seen running during the current freeze (null: none seen).</summary>
+    private static volatile string? _oursSeen;
 
     /// <summary>
     /// An autopilot at work and Revit not responding (Autopilot.RestartAfterHang: 10 minutes doing nothing at all, 45 while
@@ -188,7 +194,9 @@ internal static class FreezeWatch
         var busy = kind == Kind.HiddenDialog ? "a dialog that was out of sight" : Cause().What;
         // Revit's journal names the last command it recorded, which isn't the one running when the freeze is in our own
         // call (bug 72: an auto sync was logged as "Reset Slab Shape"): say which of ours was running too.
-        if (kind != Kind.HiddenDialog && OursNow() is { } ours) busy += $" (during Sketch ProMax's {ours})";
+        // The line is written once Revit answers again, when that call has usually ended: the one seen during the freeze
+        // counts (bug 160: an issue check's 4.5 minutes were logged as "busy with Open an existing project").
+        if (kind != Kind.HiddenDialog && (OursNow() ?? _oursSeen) is { } ours) busy = FreezeCause.OursInstead(busy, ours);
         Tools.ActivityLog.Note("revit_froze", $"Revit {(kind == Kind.HiddenDialog ? "waited for" : "didn't respond, busy with")} {busy} for {FreezeCause.Duration(lasted)}" +
                                               (opened ? "; the Rescue window opened" : ""));
     }
