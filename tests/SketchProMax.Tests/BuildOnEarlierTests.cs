@@ -101,16 +101,16 @@ internal static class BuildOnEarlierTests
             && !PromptBriefs.AnswersOpenQuestions(string.Join(" ", Enumerable.Repeat("word", 70)), asked, at)
             && Read("src/SketchProMax/Chat/ChatPane.Brief.cs").Contains("if (PromptBriefs.AnswersOpenQuestions(text, _conv.Questions, DateTime.UtcNow)) return false;"), "");
 
-        // Bug 161: plan cards waited 40 and 90 minutes for a press while the user was away or Revit wasn't responding.
+        // Bug 162: plan cards waited 40 and 90 minutes for a press while the user was away or Revit wasn't responding.
         var plain = new PromptBrief { Request = "r", Prompt = "Do it" };
         var withQ = new PromptBrief { Request = "r", Prompt = "Do it {q1}", Questions = [new() { Id = "q1", Text = "Which?", Options = ["a", "b"], Recommended = 1 }] };
-        check("plan card (bug 161): a brief runs by itself after a minute (two with questions, with the picked answers); an old card reopened never does",
+        check("plan card (bug 162): a brief runs by itself after a minute (two with questions, with the picked answers); an old card reopened never does",
             PromptBriefs.AutoRunAt(t0, plain, t0) == t0.AddSeconds(60) && PromptBriefs.AutoRunAt(t0, withQ, t0) == t0.AddSeconds(120)
             && PromptBriefs.AutoRunAt(t0, plain, t0.AddMinutes(30)) is null && PromptBriefs.AutoRunAt(t0, new PromptBrief(), t0) is null
             && PromptBriefs.CountdownLine(t0.AddSeconds(60), t0.AddSeconds(15), plain) == "Runs by itself in 45 s. Hold or Edit to keep it waiting."
             && PromptBriefs.CountdownLine(t0.AddSeconds(120), t0, withQ).Contains("with the picked answers") && PromptBriefs.CountdownLine(t0, t0.AddSeconds(5), plain) == "Running it now…", "");
         var briefCs = Read("src/SketchProMax/Chat/ChatPane.Brief.cs");
-        check("plan card (bug 161): the card counts down, Hold or Edit stops it, and it waits for a busy chat instead of being lost",
+        check("plan card (bug 162): the card counts down, Hold or Edit stops it, and it waits for a busy chat instead of being lost",
             briefCs.Contains("PromptBriefs.AutoRunAt(item.Time, brief, DateTime.UtcNow)") && briefCs.Contains("Pill(\"Hold\"")
             && briefCs.Contains("if (_turn is not null || _setup != Setup.Ready || _stopped) return;") && briefCs.Contains("Choose(item, brief, BriefChoice.RunBrief, null, Render);")
             && cli.Contains("A question to the user holds only the part it is") && cli.Contains("follow the format instead of asking"), "");

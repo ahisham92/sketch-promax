@@ -110,7 +110,7 @@ internal sealed partial class ChatPane
         var brief = PromptBriefs.FromStored(item.Brief) ?? new PromptBrief { Request = item.Text, Prompt = item.Text };
         var editing = false;
         TextBox? editor = null;
-        // A brief runs by itself after a short wait unless the user holds it (bug 161): on 30 Dec plan cards waited 40 and
+        // A brief runs by itself after a short wait unless the user holds it (bug 162): on 30 Dec plan cards waited 40 and
         // 90 minutes for a press while the user was away or Revit wasn't responding, and nothing moved.
         var runsAt = PromptBriefs.AutoRunAt(item.Time, brief, DateTime.UtcNow);
         var held = false;

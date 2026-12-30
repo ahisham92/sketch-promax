@@ -131,7 +131,7 @@ internal static class PromptBriefs
         return null;
     }
 
-    /// <summary>How long a brief card waits before it runs by itself (bug 161): one with questions waits longer, then runs with the suggested answers.</summary>
+    /// <summary>How long a brief card waits before it runs by itself (bug 162): one with questions waits longer, then runs with the suggested answers.</summary>
     public static readonly TimeSpan AutoRunPlain = TimeSpan.FromSeconds(60), AutoRunAsked = TimeSpan.FromSeconds(120);
 
     /// <summary>A card older than this when shown (an old chat reopened) never runs by itself.</summary>
