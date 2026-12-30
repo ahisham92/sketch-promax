@@ -127,6 +127,15 @@ internal static class ChangeTracker
         }
     }
 
+    /// <summary>The name of capture_view_image's zoom, which is always rolled back.</summary>
+    public const string PictureZoom = "Sketch ProMax: zoom for image";
+
+    private static bool OnlyPictureZoom(DocumentChangedEventArgs e)
+    {
+        var names = e.GetTransactionNames();
+        return names.Count > 0 && names.All(n => n == PictureZoom);
+    }
+
     private static void OnChanged(object? sender, DocumentChangedEventArgs e)
     {
         try
@@ -137,7 +146,8 @@ internal static class ChangeTracker
             {
                 var log = For(doc);
                 Feed(doc, e);
-                log.Version = ++_versions;
+                // A picture's zoom, made and rolled back by capture_view_image, leaves the model as it was (bug 190).
+                if (!OnlyPictureZoom(e)) log.Version = ++_versions;
                 if (log.Overflow) return;
                 foreach (var id in e.GetAddedElementIds().Concat(e.GetModifiedElementIds())) log.Changed.Add(id.Value);
                 foreach (var id in e.GetDeletedElementIds()) log.Deleted.Add(id.Value);

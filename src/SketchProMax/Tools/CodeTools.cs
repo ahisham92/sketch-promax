@@ -43,7 +43,7 @@ public abstract class RevitCodeToolBase : IRevitTool
         "Big models (tens of thousands of elements): never collect a whole class or category unfiltered (all CurveElements includes every " +
         "sketch line and can freeze Revit for minutes); filter by category AND view, level or BoundingBoxIntersectsFilter/" +
         "ElementIntersectsElementFilter, and use quick filters before slow ones. Revit is frozen for the user while the code runs, so " +
-        $"keep each call short: a call still running after {CapSeconds} s is stopped at its next loop step; a change keeps what it finished " +
+        $"keep each call short: a call still running after {CapSeconds} s (a job's read: 40 s) is stopped at its next loop step; a change keeps what it finished " +
         "up to there (log.AppendLine each item as it is done, so you know what is left) and a query is rolled back; the same code is not run " +
         "again unchanged after that. Tags in a big parent plan: create each through the dependent (part) view whose crop shows the element " +
         "(tags made in a whole-quay parent took 30-150 s each, through its part view about 6 s, same drawing). Do big work in batches (for example 50 to 200 elements per call), one call after another, each one quick. log.AppendLine " +
@@ -142,6 +142,24 @@ public abstract class RevitCodeToolBase : IRevitTool
         }
     }
 
+    /// <summary>The folders the code writes to are made first, so a step that did its work doesn't fail at the last line (bug 190).</summary>
+    private static void MakeWorkFolders(string code, IDictionary<string, object?> values)
+    {
+        try
+        {
+            var texts = values.Values.Select(v => v switch
+            {
+                string t => t,
+                JsonElement { ValueKind: JsonValueKind.String } j => j.GetString(),
+                _ => null,
+            });
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            foreach (var folder in WorkFolderMath.Folders(code, texts, home))
+                if (!Directory.Exists(folder)) { Directory.CreateDirectory(folder); ActivityLog.Note("work_folder_made", folder); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { /* the code says what it can't write */ }
+    }
+
     private static ToolResult RunScriptCore(UIApplication app, string code, string description, bool modifiesModel,
         IDictionary<string, object?> values, bool ownTransactions, Bridge.StepLimit? limit = null)
     {
@@ -155,6 +173,7 @@ public abstract class RevitCodeToolBase : IRevitTool
 
         var (run, errors) = ScriptCompiler.Compile(code);
         if (run is null) return ToolResult.Error("The code did not compile:\n" + errors);
+        MakeWorkFolders(code, values);
 
         var log = new StringBuilder();
         // wait_for_job shows the end of the log as progress while a long snippet runs.
@@ -356,13 +375,19 @@ public sealed class RunRevitQueryCodeTool : RevitCodeToolBase
             ? ReadReuseMath.Key(doc.PathName + "|" + doc.Title, v, code) : null;
         var key = KeyNow();
         if (key is not null && Reuse.Find(key, DateTime.UtcNow) is { } kept) return new ToolResult(ReadReuseMath.Note + kept);
+        // A parallel job's read stops sooner: a read that runs out of time keeps nothing, and on 30 Dec 2026 ten job reads
+        // held a busy model 90 s each for nothing (bug 190). Reads that took 40-80 s and worked are done in two parts instead.
+        var cap = Bridge.Jobs.Running is { Owner: not null } ? JobReadCapSeconds : CapSeconds;
         var result = Counted(app, RunScript(app, code, a.String("description"), false, new Dictionary<string, object?>(), a.OptBool("own_transactions"),
-            CapSeconds), a);
+            cap), a);
         if (key is not null && !result.IsError && result.PngImage is null && KeyNow() is { } after) Reuse.Keep(key, after, result.Text, DateTime.UtcNow);
         return result;
     }
 
     internal static readonly ReadReuseMath Reuse = new();
+
+    /// <summary>The longest one read of a parallel job may hold Revit (the main chat's keeps <see cref="RevitCodeToolBase.CapSeconds"/>).</summary>
+    internal const int JobReadCapSeconds = 40;
 }
 
 public sealed class RunRevitCodeTool : RevitCodeToolBase

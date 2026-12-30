@@ -113,7 +113,29 @@ public sealed class CaptureViewImageTool : IRevitTool
     public string[] Required => [];
     public bool ModifiesModel => false;
 
+    /// <summary>Exports kept while the model is unchanged (bug 190).</summary>
+    internal static readonly PictureReuseMath Kept = new();
+
     public ToolResult Execute(UIApplication app, ToolArgs args)
+    {
+        // The same export again of an unchanged model is answered from the last one (a screen grab never: the screen changes on its own).
+        var doc = app.ActiveUIDocument?.Document;
+        string? KeyNow()
+        {
+            if (doc is null || Revit.ChangeTracker.Version(doc) is not { } v) return null;
+            var args2 = string.Join(";", args.Raw.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value.GetRawText()));
+            var view = args.OptLong("view_id") ?? doc.ActiveView?.Id.Value ?? 0;
+            return PictureReuseMath.Key(doc.PathName + "|" + doc.Title, v, view + "|" + args2);
+        }
+        var key = args.OptString("source") == "screen" ? null : KeyNow();
+        if (key is not null && Kept.Find(key, DateTime.UtcNow) is { } kept) return new ToolResult(PictureReuseMath.Note + kept.Text, PngImage: kept.Png);
+        var result = ExecuteCore(app, args);
+        if (key is not null && !result.IsError && result.PngImage is { Length: > 0 } png && result.Text.Contains("(Revit image export)") && KeyNow() is { } after)
+            Kept.Keep(key, after, result.Text, png, DateTime.UtcNow);
+        return result;
+    }
+
+    private ToolResult ExecuteCore(UIApplication app, ToolArgs args)
     {
         var doc = app.ActiveUIDocument.Document;
         var viewId = args.OptLong("view_id") is { } id ? new ElementId(id) : doc.ActiveView.Id;
@@ -217,7 +239,7 @@ public sealed class CaptureViewImageTool : IRevitTool
             }
             else how += $" This is a {shown?.ViewType.ToString() ?? "view"} view, which can't be zoomed to elements, so the whole view was captured.";
         }
-        var zoom = plan is null ? null : new TransactionGroup(doc, "Sketch ProMax: zoom for image");
+        var zoom = plan is null ? null : new TransactionGroup(doc, Revit.ChangeTracker.PictureZoom);
         try
         {
             if (plan != null && zoom != null)
@@ -226,7 +248,7 @@ public sealed class CaptureViewImageTool : IRevitTool
                 var crop = plan.CropBox;
                 var inverse = crop.Transform.Inverse;
                 var corners = boxes.SelectMany(ViewKit.Corners).Select(inverse.OfPoint).ToList();
-                using var t = new Transaction(doc, "Sketch ProMax: zoom for image");
+                using var t = new Transaction(doc, Revit.ChangeTracker.PictureZoom);
                 t.Start();
                 plan.CropBox = new BoundingBoxXYZ
                 {
