@@ -55,22 +55,22 @@ internal static class AutoSyncTests
 
         // Bug 161: syncs are spaced at least 15 minutes apart, unless the backlog is huge.
         var gap = new AutoSyncRule();
-        gap.Changed("Apa", true, Enumerable.Range(1, 300).Select(i => (long)i));
-        check("auto sync: the first sync isn't held by the gap", gap.Due("Apa", 1, now), "");
-        gap.Synced("Apa", now);
-        gap.Changed("Apa", true, Enumerable.Range(1, 5533).Select(i => (long)i));
-        check("auto sync: a big step right after a sync waits for the 15 minute gap", !gap.Due("Apa", 1, now.AddMinutes(3))
-            && gap.Describe("Apa", 1, now.AddMinutes(3)).Contains("waits 12 more minute"), gap.Describe("Apa", 1, now.AddMinutes(3)));
-        check("auto sync: due once the gap has passed", gap.Due("Apa", 1, now.AddMinutes(15)), "");
-        gap.Changed("Apa", true, Enumerable.Range(10_000, 5000).Select(i => (long)i));
-        check("auto sync: past 10,000 changes it syncs inside the gap", gap.Due("Apa", 1, now.AddMinutes(4)), gap.Count("Apa").ToString());
+        gap.Changed("M1", true, Enumerable.Range(1, 300).Select(i => (long)i));
+        check("auto sync: the first sync isn't held by the gap", gap.Due("M1", 1, now), "");
+        gap.Synced("M1", now);
+        gap.Changed("M1", true, Enumerable.Range(1, 5533).Select(i => (long)i));
+        check("auto sync: a big step right after a sync waits for the 15 minute gap", !gap.Due("M1", 1, now.AddMinutes(3))
+            && gap.Describe("M1", 1, now.AddMinutes(3)).Contains("waits 12 more minute"), gap.Describe("M1", 1, now.AddMinutes(3)));
+        check("auto sync: due once the gap has passed", gap.Due("M1", 1, now.AddMinutes(15)), "");
+        gap.Changed("M1", true, Enumerable.Range(10_000, 5000).Select(i => (long)i));
+        check("auto sync: past 10,000 changes it syncs inside the gap", gap.Due("M1", 1, now.AddMinutes(4)), gap.Count("M1").ToString());
         var zero = new AutoSyncRule();
         zero.Configure(true, 20, TimeSpan.Zero);
-        zero.Synced("Apa", now);
-        zero.Changed("Apa", true, Enumerable.Range(1, 25).Select(i => (long)i));
-        check("auto sync: a zero gap (field test) syncs right after a sync", zero.Due("Apa", 1, now), "");
+        zero.Synced("M1", now);
+        zero.Changed("M1", true, Enumerable.Range(1, 25).Select(i => (long)i));
+        check("auto sync: a zero gap (field test) syncs right after a sync", zero.Due("M1", 1, now), "");
         zero.Configure(true, 20);
-        check("auto sync: settings read again put the 15 minute gap back", zero.Gap == AutoSyncRule.DefaultGap && !zero.Due("Apa", 1, now), "");
+        check("auto sync: settings read again put the 15 minute gap back", zero.Gap == AutoSyncRule.DefaultGap && !zero.Due("M1", 1, now), "");
 
         // The job cards while every job waits for the sync.
         var board = new JobBoard([]);

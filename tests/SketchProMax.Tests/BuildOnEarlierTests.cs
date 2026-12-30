@@ -12,7 +12,7 @@ internal static class BuildOnEarlierTests
     public static void Run(Action<string, bool, string> check)
     {
         var src = Root();
-        string Read(string path) => File.ReadAllText(Path.Combine(src, path));
+        string Read(string path) => File.ReadAllText(Path.Combine(src, path)).Replace("\r\n", "\n");
 
         // Bug 154: a job couldn't reach a teammate ("I have no way to reach other jobs") though its prompt said to ask one.
         var cli = Read("src/SketchProMax/Chat/ClaudeCli.cs");

@@ -8,7 +8,7 @@ namespace SketchProMax.Revit;
 /// the count again. A step bigger than what is left is split across syncs at an item boundary (ItemBatch); one code call
 /// can't be split, so Claude is asked to keep each under what is left. The user can turn the rule off in Settings, or say
 /// in the chat to skip it for a task (<see cref="Skip"/>: until their next message to the main chat, at most two hours).
-/// Syncs are spaced at least <see cref="DefaultGap"/> apart (bug 161: on 2026-12-30 big Apapa steps of 500-5,500 changes
+/// Syncs are spaced at least <see cref="DefaultGap"/> apart (bug 161: on 2026-12-30 big steps on a port model of 500-5,500 changes
 /// made it sync 9 times in 27 minutes, each one freezing that Revit for 10-29 s and slowing every other window on the same
 /// server); only a very big backlog (<see cref="HardCap"/> changes) syncs sooner.
 /// No Revit and no WPF here (the unit tests compile this file on its own); thread-safe. Revit's side is AutoSync.cs.
