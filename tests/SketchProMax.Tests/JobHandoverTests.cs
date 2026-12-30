@@ -71,5 +71,26 @@ internal static class JobHandoverTests
         check("handover: a second handover keeps the first's messages and work, and adds the new message",
             again.Contains(task) && again.Contains("9100204") && again.Contains("Quay 3 ladders are fine at 25 m") && again.Contains("Handed over from your earlier conversations")
             && again.IndexOf(JobHandover.Mark, 1, StringComparison.Ordinal) < 0, again);
+
+        // Bug 181: a handover that grew twice over each time, until "Prompt is too long".
+        string Blob(string t) => JsonSerializer.Serialize(new { type = "api-request-blob", message = new { role = "user", content = new object[] { new { type = "text", text = "<system-reminder>context</system-reminder>" }, new { type = "text", text = t } } } });
+        var withBlob = JobHandover.Build([User(text), Blob(text), User("The user says: Quay 3 ladders are fine at 25 m")], 2, "Harbour Q2-3 ladders", 40, Changes);
+        check("handover (bug 181): Claude Code's copy of a request (api-request-blob) is not taken for one more message, so a handover never carries itself twice",
+            withBlob.Split(task).Length - 1 == 1 && withBlob.Length < again.Length + 200, withBlob.Length + " vs " + again.Length);
+        var third = JobHandover.Build([User(again), User("next")], 2, "Harbour Q2-3 ladders", 40, Changes);
+        var fourth = JobHandover.Build([User(third), User("next again")], 2, "Harbour Q2-3 ladders", 40, Changes);
+        check("handover (bug 181): handing over again and again grows only by what is new: the messages and changes stay, earlier reads, plans and notes go",
+            third.Contains(task) && third.Contains("9100204") && fourth.Contains(task) && fourth.Contains("next again") && fourth.Length - third.Length < 600
+            && (fourth.Length - fourth.Replace("== What you read", "").Length) / "== What you read".Length <= 1, (third.Length, fourth.Length).ToString());
+        var huge = JobHandover.Build([User(text.Replace("Never change Quay 9.", "Never change Quay 9." + new string('x', 500_000))), User("latest ask")], 2, "Harbour Q2-3 ladders", 40, Changes);
+        check("handover (bug 181): never longer than the cap, and the newest message is kept", huge.Length <= JobHandover.MaxChars && huge.Contains("latest ask") && huge.EndsWith("isn't done."), huge.Length.ToString());
+        check("handover (bug 181): by size too: 200,000 tokens past where the conversation began, from step 5",
+            JobHandover.TooBig(380_000, 170_000) && !JobHandover.TooBig(300_000, 170_000) && !JobHandover.TooBig(0, 0) && JobHandover.MinSteps == 5, "");
+        check("handover (bug 181): 'Prompt is too long' is known, other errors are not",
+            JobHandover.IsTooLong("Prompt is too long · the request is ~1033271 tokens (limit 1000000)") && JobHandover.IsTooLong("Prompt is too long Send it a message to try again.") && !JobHandover.IsTooLong("Revit refused"), "");
+        var pane = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs"));
+        check("handover (bug 181): the pane hands over by size and on 'Prompt is too long' (instead of a retry into the same conversation)",
+            pane.Contains("JobHandover.TooBig(run.Context, run.FirstContext)") && pane.Contains("JobHandover.IsTooLong(message)") && pane.Contains("_ = TooLongAsync(run, end);")
+            && pane.IndexOf("JobHandover.IsTooLong(message)", StringComparison.Ordinal) < pane.IndexOf("Autopilot.RetryMessage(job, autopilot)", StringComparison.Ordinal), "");
     }
 }

@@ -26,6 +26,51 @@ internal static class JobHandover
     /// <summary>Reads whose results are kept (the latest); earlier ones are named only.</summary>
     private const int ReadsKept = 12;
 
+    // ---- Bug 181 ------------------------------------------------------------------------------------------------------
+    // 30 Dec 2026, a port model's job 11: each handover was about twice the one before (63,000, 137,000, 289,000, 589,000,
+    // 1.19 million, 2.41 million characters), until the fresh conversation itself was "Prompt is too long" and the job
+    // stopped after two retries. The transcripts of a newer Claude Code also hold "api-request-blob" lines, a copy of each
+    // request, and the handover took that copy of its own first message for one more message, so it carried itself twice.
+
+    /// <summary>A conversation this many tokens past where it began is handed over at the end of a step, whatever its steps.</summary>
+    public const long GrowthTokens = 200_000;
+    /// <summary>Not before this many steps, so a conversation that starts big is not handed over again at once.</summary>
+    public const int MinSteps = 5;
+    /// <summary>Handovers for "Prompt is too long" in a row, at most.</summary>
+    public const int MaxTooLong = 2;
+    /// <summary>The longest handover message, in characters (about 100,000 tokens); longer, the oldest parts are shortened.</summary>
+    public const int MaxChars = 400_000;
+
+    /// <summary>The conversation grew by <see cref="GrowthTokens"/> since its first request.</summary>
+    public static bool TooBig(long tokens, long first) => tokens > 0 && tokens - Math.Max(0, first) >= GrowthTokens;
+
+    /// <summary>The job ended because its request was too big for the model.</summary>
+    public static bool IsTooLong(string message) =>
+        message.IndexOf("Prompt is too long", StringComparison.OrdinalIgnoreCase) >= 0 || message.IndexOf("prompt_too_long", StringComparison.OrdinalIgnoreCase) >= 0
+        || message.IndexOf("context window", StringComparison.OrdinalIgnoreCase) >= 0 && message.IndexOf("exceed", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    /// <summary>Sections of an earlier handover that the new one says afresh, or that are out of date by now: dropped.</summary>
+    private static readonly string[] Stale =
+    [
+        "== What you read", "== Failed or refused", "== Sent just before the move", "== The model you work on", "== Still running in Revit",
+        "== Your plan as you last left it", "== Your latest notes", "== Saved code and ready-made tools used",
+    ];
+
+    /// <summary>An earlier handover's text with only what stays true: the messages and the changes made.</summary>
+    internal static string Lasting(string earlier)
+    {
+        var lines = earlier.Split('\n');
+        var sb = new StringBuilder();
+        var skip = false;
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("== ", StringComparison.Ordinal) || line.StartsWith("======== ", StringComparison.Ordinal))
+                skip = Stale.Any(x => line.StartsWith(x, StringComparison.Ordinal));
+            if (!skip) sb.Append(line).Append('\n');
+        }
+        return sb.ToString().Trim();
+    }
+
     internal sealed record Call(string Id, string Tool, string What, string Input)
     {
         public string Result = "";
@@ -53,6 +98,8 @@ internal static class JobHandover
             {
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object) continue;
+                // Only the conversation itself: not Claude Code's copies of requests ("api-request-blob") or other records (bug 181).
+                if (root.TryGetProperty("type", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() is not ("user" or "assistant")) continue;
                 var role = message.TryGetProperty("role", out var r) ? r.GetString() : null;
                 // Claude Code's own additions (context reminders, command output) aren't messages to the job.
                 if (root.TryGetProperty("isMeta", out var meta) && meta.ValueKind == JsonValueKind.True) continue;
@@ -131,10 +178,12 @@ internal static class JobHandover
             var from = earlier.IndexOf("\n== ", StringComparison.Ordinal);
             var end = earlier.LastIndexOf(CarryOnLine, StringComparison.Ordinal);
             earlier = earlier.Substring(from < 0 ? 0 : from + 1, (end > from ? end : earlier.Length) - (from < 0 ? 0 : from + 1)).Trim();
-            sb.Append("\n======== Handed over from your earlier conversations (all still true) ========\n").Append(earlier).Append('\n')
+            sb.Append("\n======== Handed over from your earlier conversations (all still true) ========\n").Append(Lasting(earlier)).Append('\n')
               .Append("\n======== Since then, in the last conversation ========\n");
             sent.RemoveAt(0);
         }
+        // The same message twice (a copy of a request, a resend): once.
+        sent = sent.Where((m, i) => sent.FindIndex(x => x.Text.Trim() == m.Text.Trim()) == i).ToList();
         sb.Append("\n== Every message you were sent, in order, word for word ==\n");
         if (sent.Count == 0) sb.Append("None since.\n");
         for (var i = 0; i < sent.Count; i++)
@@ -194,7 +243,32 @@ internal static class JobHandover
             foreach (var n in notes.Skip(Math.Max(0, notes.Count - 3))) sb.Append("- ").Append(OneLine(n, 1500)).Append('\n');
         }
         sb.Append('\n').Append(CarryOnLine);
-        return sb.ToString();
+        return Fit(sb.ToString());
+    }
+
+    /// <summary>
+    /// A handover no longer than <see cref="MaxChars"/>: past that, the earlier conversations' part is cut from its start
+    /// (its oldest changes and messages), with a line that says so. The newest conversation's part stays whole.
+    /// </summary>
+    internal static string Fit(string text)
+    {
+        if (text.Length <= MaxChars) return text;
+        const string from = "\n======== Handed over from your earlier conversations (all still true) ========\n";
+        const string since = "\n======== Since then, in the last conversation ========\n";
+        var a = text.IndexOf(from, StringComparison.Ordinal);
+        var b = text.IndexOf(since, StringComparison.Ordinal);
+        if (a >= 0 && b > a)
+        {
+            var older = text.Substring(a + from.Length, b - a - from.Length);
+            var over = text.Length - MaxChars + 200;
+            if (over < older.Length)
+            {
+                var cut = older.IndexOf('\n', over) is var nl and > 0 ? nl + 1 : over;
+                return text.Substring(0, a + from.Length) + "(The oldest part was cut to keep this short; the model has it all.)\n" + older.Substring(cut) + text.Substring(b);
+            }
+            text = text.Substring(0, a) + text.Substring(b);
+        }
+        return text.Length <= MaxChars ? text : text.Substring(0, MaxChars - CarryOnLine.Length - 40) + "\n…(cut)\n\n" + CarryOnLine;
     }
 
     /// <summary>Calls that are about the job itself, not the model: not listed as reads or failures.</summary>
