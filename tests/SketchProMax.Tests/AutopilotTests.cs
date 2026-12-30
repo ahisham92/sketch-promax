@@ -97,9 +97,14 @@ internal static class AutopilotTests
         check("pop-ups: an edit the user had open is never discarded", !PopupAnswer.Choices(-1, "", discardText, true).Contains(PopupAnswer.Yes)
             && !PopupAnswer.Choices(-1, "", discardText, true).Contains(PopupAnswer.Ok) && PopupAnswer.Choices(-1, "", discardText, true)[0] == PopupAnswer.Cancel, "");
         check("pop-ups: other task dialogs get Cancel, then No, Close, OK", PopupAnswer.Choices(-1, "TaskDialog_Something", "Elements were changed.", false).SequenceEqual([2, 7, 8, 1]), "");
-        const string notSynced = "You have made changes to the model that have not been synchronized with central. What do you want to do?";
+        const string notSynced = "Your model N1-RVT-X_someone.rvt contains changes that have not been synchronized with the central model. What do you want to do?";
+        const string notSaved = "You have made changes to model N1-RVT-X_someone.rvt that have not been saved.  What do you want to do?";
+        check("bug 168: the close question is known by text or id, and names its model", PopupAnswer.AsksToSaveOnClose("", notSaved)
+            && PopupAnswer.AsksToSaveOnClose("TaskDialog_Changes_Not_Saved", "") && !PopupAnswer.AsksToSaveOnClose("TaskDialog_Project_Not_Saved_Recently", "You have not saved your project recently.  What do you want to do?")
+            && !PopupAnswer.AsksToSyncOnClose("TaskDialog_Changes_Not_Saved", notSaved)
+            && PopupAnswer.ModelIn(notSaved) == "N1-RVT-X_someone.rvt" && PopupAnswer.ModelIn(notSynced) == "N1-RVT-X_someone.rvt" && PopupAnswer.ModelIn("Elements were changed.") == "", "");
         check("bug 168: Changes Not Synchronized with Central is known by text or id", PopupAnswer.AsksToSyncOnClose("", notSynced)
-            && PopupAnswer.AsksToSyncOnClose("TaskDialog_Changes_Not_Synchronized", "") && PopupAnswer.AsksToSyncOnClose("TaskDialog_Local_Changes_Not_Synchronized_With_Central", "")
+            && PopupAnswer.AsksToSyncOnClose("TaskDialog_Changes_Not_Synchronized_With_Central", "") && PopupAnswer.AsksToSyncOnClose("TaskDialog_Local_Changes_Not_Synchronized_With_Central", "")
             && !PopupAnswer.AsksToSyncOnClose("", "Synchronize with central completed.") && !PopupAnswer.AsksToSyncOnClose("TaskDialog_Something", "Elements were changed.")
             && !PopupAnswer.AsksToSyncOnClose("Dialog_Revit_AccessingFile", ""), "");
         check("bug 168: it is answered with Synchronize with central (the first option), never one that drops the changes", PopupAnswer.SyncWithCentral == 1001, "");

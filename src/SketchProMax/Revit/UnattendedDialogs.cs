@@ -13,8 +13,9 @@ namespace SketchProMax.Revit;
 /// Revit asked and what was answered goes in the call's result, so the worker knows (<see cref="TakeAnswered"/>), and in
 /// the activity log.
 ///
-/// Always answered, whatever runs: Revit's "Changes Not Synchronized with Central", with Synchronize with central
-/// (<see cref="Chat.PopupAnswer.AsksToSyncOnClose"/>, bug 168, the user's rule "synchronize by yourself always").
+/// Always answered, whatever runs, with Synchronize with central (bug 168, the user's rule "synchronize by yourself
+/// always"): Revit's timed "Changes Not Synchronized with Central" reminder (<see cref="Chat.PopupAnswer.AsksToSyncOnClose"/>)
+/// and the question when a local copy of a central model closes with changes (<see cref="Chat.PopupAnswer.AsksToSaveOnClose"/>).
 ///
 /// Never touched otherwise: a dialog of the user's own command (Synchronize with Central, Link Revit, closing a view or Revit),
 /// which runs outside our work (standing rule: Sketch ProMax never blocks or cancels a Revit command; on 31 Oct 2026 a run
@@ -93,10 +94,28 @@ internal static class UnattendedDialogs
     /// hold Revit in a loop). It doesn't block or cancel the close: the close carries on, after the sync. The 15-minute gap of
     /// auto sync (bug 161) is not touched: this sync is the one Revit itself asks for before the model closes.
     /// </summary>
-    private static void SyncOnClose(object? sender, TaskDialogShowingEventArgs e)
+    /// <summary>The open model whose file is <paramref name="file"/> when it is a local copy of a central model, else null.</summary>
+    private static string? LocalOfCentral(object? sender, string file)
     {
-        var model = "";
-        try { model = (sender as UIApplication)?.ActiveUIDocument?.Document?.Title ?? ""; } catch (Exception) { }
+        try
+        {
+            if (file.Length == 0 || sender is not UIApplication app) return null;
+            foreach (Document doc in app.Application.Documents)
+            {
+                var name = "";
+                try { name = System.IO.Path.GetFileName(doc.PathName ?? ""); } catch (Exception) { }
+                if (!string.Equals(name, file, StringComparison.OrdinalIgnoreCase) && !string.Equals(doc.Title + ".rvt", file, StringComparison.OrdinalIgnoreCase)) continue;
+                return doc.IsWorkshared && !doc.IsDetached && !doc.IsLinked && !doc.IsFamilyDocument ? file : null;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private static void SyncOnClose(object? sender, TaskDialogShowingEventArgs e, string model)
+    {
+        if (model.Length == 0)
+            try { model = (sender as UIApplication)?.ActiveUIDocument?.Document?.Title ?? ""; } catch (Exception) { }
         var what = e.Message is { Length: > 0 } m ? Chat.JobBoard.OneLine(m, 160) : e.DialogId ?? "";
         var id = e.DialogId ?? "";
         if (!Chat.PopupAnswer.TakeSyncTry(model, DateTime.Now))
@@ -109,7 +128,7 @@ internal static class UnattendedDialogs
         try { taken = e.OverrideResult(Chat.PopupAnswer.SyncWithCentral); } catch (Exception) { taken = false; }
         var on = model.Length > 0 ? model + ": " : "";
         var line = taken
-            ? on + $"Revit asked \"{what}\": Sketch ProMax answered Synchronize with central, so the changes are in central and the close carried on."
+            ? on + $"Revit asked \"{what}\": Sketch ProMax answered Synchronize with central, so the changes are in central and the work carried on."
             : on + $"Revit asked \"{what}\" ({id}); Synchronize with central wasn't taken, so it waits for a click.";
         if (taken)
         {
@@ -125,9 +144,16 @@ internal static class UnattendedDialogs
         {
             // "Changes Not Synchronized with Central" is answered with Synchronize, always (bug 168, the user's rule:
             // "synchronize by yourself always"): the close goes on, with the changes in central, never dropped.
-            if (e is TaskDialogShowingEventArgs closing && Chat.PopupAnswer.AsksToSyncOnClose(closing.DialogId, closing.Message))
+            if (e is TaskDialogShowingEventArgs reminder && Chat.PopupAnswer.AsksToSyncOnClose(reminder.DialogId, reminder.Message))
             {
-                SyncOnClose(sender, closing);
+                SyncOnClose(sender, reminder, Chat.PopupAnswer.ModelIn(reminder.Message));
+                return;
+            }
+            // Closing a local copy of a central model with changes: Synchronize with central too, never Save locally or
+            // Do not save; any other model's close question is left to the user (its links differ).
+            if (e is TaskDialogShowingEventArgs closing && Chat.PopupAnswer.AsksToSaveOnClose(closing.DialogId, closing.Message))
+            {
+                if (LocalOfCentral(sender, Chat.PopupAnswer.ModelIn(closing.Message)) is { } file) SyncOnClose(sender, closing, file);
                 return;
             }
             // Only while our work runs on Revit's thread: the user's own commands' dialogs show as usual.
