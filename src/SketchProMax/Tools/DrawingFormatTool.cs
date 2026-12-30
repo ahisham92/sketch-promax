@@ -804,7 +804,7 @@ public sealed partial class DrawingFormatTool : IRevitTool
     {
         opened = false;
         why = null;
-        var open = app.Application.Documents.Cast<Document>().FirstOrDefault(d => !d.IsFamilyDocument && !d.IsLinked && !d.Equals(doc)
+        var open = app.Application.Documents.Cast<Document>().FirstOrDefault(d => !d.IsFamilyDocument && !d.IsLinked && !d.Equals(doc) && !SketchProMax.Revit.ChangeKeeper.IsKept(d)
             && (string.Equals(d.PathName, pathOrTitle, StringComparison.OrdinalIgnoreCase) || string.Equals(d.Title, pathOrTitle, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(Path.GetFileNameWithoutExtension(d.PathName ?? ""), Path.GetFileNameWithoutExtension(pathOrTitle), StringComparison.OrdinalIgnoreCase)));
         if (open is not null) return open;

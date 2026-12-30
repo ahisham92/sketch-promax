@@ -338,11 +338,28 @@ internal static class RecoveryTests
         var keptBack = M.Read(new[] { keptLine }.Select(M.Write)).Elements[0];
         check("lifeline: a line says its element has a kept copy", M.IsKept(keptBack) && !M.IsKept(pileLine) && M.KeptInUse([M.Write(keptLine)]) && !M.KeptInUse([M.Write(pileLine), M.Write(matLine)]), M.Write(keptLine));
         check("lifeline: in-place families and what has no maker are kept as copies, the model only read", Src("Revit", "ChangeKeeper.cs").Contains("Symbol.Family.IsInPlace: true") && Src("Revit", "ChangeKeeper.cs").Contains("ChangeReplay.CanMake(line) is not null")
-            && Src("Revit", "ChangeKeeper.cs").Contains("ElementTransformUtils.CopyElements(doc, [e.Id], keeper, Transform.Identity, Options())") && Src("Revit", "ChangeKeeper.cs").Contains("keeper?.Close(false)"), "");
+            && Src("Revit", "ChangeKeeper.cs").Contains("ElementTransformUtils.CopyElements(doc, [e.Id], keeper, Transform.Identity, Options())") && Src("Revit", "ChangeKeeper.cs").Contains("if (_keeper is { IsValidObject: true } k) k.Close(false);"), "");
         check("lifeline: a kept copy is copied back where it was", Src("Revit", "ChangeKeeper.cs").Contains("ElementTransformUtils.CopyElements(keeper, [source.Id], doc, Transform.Identity, Options())")
             && Src("Revit", "ChangeReplay.cs").Contains("else if (FromKept(line, outcome))") && Src("UI", "RecoverWindow.cs").Contains("ChangeKeeper.Close(outcome.Keeper)"), "");
-        check("lifeline: the kept-elements project is never watched, and copies stop when one is slow", Src("Revit", "ChangeFile.cs").Contains("ChangeKeeper.Is(path)") && Src("Revit", "ChangeFile.cs").Contains("clock.ElapsedMilliseconds > M.KeepLimitMs")
+        check("lifeline: the kept-elements project is never watched, and copies stop when one is slow", Src("Revit", "ChangeFile.cs").Contains("ChangeKeeper.Is(path)") && Src("Revit", "ChangeFile.cs").Contains("if (clock.ElapsedMilliseconds <= M.KeepLimitMs) return;")
             && M.KeepLimitMs is > 0 and <= 30000, "");
+        // Bug 159: one go (open the kept-elements project, copy, save) held Revit 3 to 15 s, 18 times in December.
+        check("lifeline (bug 159): a go of kept copies runs a step at each idle moment: open, copy a little, save",
+            Src("Revit", "ChangeFile.cs").Contains("var go = ChangeKeeper.Go.Begin(doc, model.Folder);") && Src("Revit", "ChangeFile.cs").Contains("do KeepOne(doc, model, go); while (model.KeepTodo.Count > 0 && clock.ElapsedMilliseconds < M.KeepStepMs);")
+            && Src("Revit", "ChangeFile.cs").Contains("UiCost.End(\"Lifeline opening the kept-elements project\", start)") && Src("Revit", "ChangeFile.cs").Contains("UiCost.End(\"Lifeline saving the kept-elements project\", start)")
+            && M.KeepStepMs is > 0 and <= 250, M.KeepStepMs.ToString());
+        check("lifeline (bug 159): a running go saves what it copied and stops when the user is back or it ran long; the rest waits, nothing dropped",
+            M.KeepStopGo(TimeSpan.FromMilliseconds(500), 3_000, false) && !M.KeepStopGo(TimeSpan.FromSeconds(50), 3_000, false)
+            && M.KeepStopGo(TimeSpan.FromSeconds(50), M.KeepGoMostMs + 1, false) && M.KeepStopGo(TimeSpan.FromSeconds(50), 3_000, true)
+            && Src("Revit", "ChangeFile.cs").Contains("if (!drop && !model.KeepOff) model.Keeps.UnionWith(rest);"), "");
+        check("lifeline (bug 159): at close, a running go copies what it has left and is saved, then the rest goes in one piece",
+            Src("Revit", "ChangeFile.cs").Contains("// The model closes: the go is saved; what is still waiting goes in one piece below.") && Src("Revit", "ChangeFile.cs").Contains("ChangeKeeper.Keep(doc, model.Folder, elements!);"), "");
+        check("lifeline (bug 159): a save while a go runs closes it without saving; a newer core saves and closes it",
+            Src("Revit", "ChangeFile.cs").Contains("if (model.KeepDrop) { EndKeepGo(doc, model, save: false); return false; }") && Src("Revit", "ChangeFile.cs").Contains("if (For(doc) is { KeepGo: not null } model) EndKeepGo(doc, model, save: true);"), "");
+        check("lifeline (bug 159): the kept-elements project open between idle moments is never taken for a model",
+            Src("Revit", "BimReady.cs").Contains("ChangeKeeper.IsKept(doc)) continue;") && Src("Revit", "ChangeFile.cs").Contains("if (ChangeKeeper.IsKept(doc)) continue;")
+            && Src("Bridge", "BridgeServer.cs").Contains("!SketchProMax.Revit.ChangeKeeper.IsKept(d)") && Src("Revit", "FreezeWatch.cs").Contains("!ChangeKeeper.IsKept(doc)")
+            && Src("Tools", "LimitationTools.cs").Contains("!SketchProMax.Revit.ChangeKeeper.IsKept(d)"), "");
         check("lifeline: a family loaded again over itself is told by Revit's step", M.IsFamilyLoad("Load Family") && M.IsFamilyLoad("Reload Family") && M.IsFamilyLoad("Load into Project and Close") && !M.IsFamilyLoad("Modify element attributes") && !M.IsFamilyLoad("Move"), "");
         check("lifeline: angle and radius dimensions, free form bars, area plans and view references are made again", Src("Revit", "ChangeNotes.cs").Contains("AngularDimension.Create(doc, view, arc,")
             && Src("Revit", "ChangeNotes.cs").Contains("RadialDimension.Create(doc, view,") && Src("Revit", "ChangeNotes.cs").Contains("Rebar.CreateFreeForm(doc, barType, host, bars")

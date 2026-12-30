@@ -612,7 +612,7 @@ internal static class LinkMatch
         catch (Autodesk.Revit.Exceptions.ApplicationException) { }
         var file = path is null ? FileOf(host, link) : System.IO.Path.GetFileNameWithoutExtension(path);
         var open = host.Application.Documents.Cast<Document>()
-            .Where(d => !d.IsLinked && !d.IsFamilyDocument && !d.Equals(host)).ToList();
+            .Where(d => !d.IsLinked && !d.IsFamilyDocument && !d.Equals(host) && !SketchProMax.Revit.ChangeKeeper.IsKept(d)).ToList();
         foreach (var d in open)
         {
             if (path is not null && SamePath(d.PathName, path)) return d;

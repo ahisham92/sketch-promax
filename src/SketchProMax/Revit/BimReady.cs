@@ -140,7 +140,7 @@ internal static class BimReady
         var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (Document doc in app.Application.Documents)
         {
-            if (doc.IsFamilyDocument || doc.IsReadOnly || doc.IsModifiable || doc.IsLinked) continue;
+            if (doc.IsFamilyDocument || doc.IsReadOnly || doc.IsModifiable || doc.IsLinked || ChangeKeeper.IsKept(doc)) continue;
             // One type at a time, until this idle moment's share of Revit's time is used; the rest waits for the next.
             for (var n = 0; n < TypesPerIdle && clock.Elapsed < IdleBudget; n++)
             {

@@ -55,6 +55,10 @@ internal static class ChangeFile
         /// </summary>
         public readonly Dictionary<long, (string Shape, string? Unique)> GroupShapes = [];
         public int LastKeep = unchecked(Environment.TickCount - M.KeepEveryMs);
+        /// <summary>The go of copying into the kept-elements project that is running (a step at each idle moment), the elements it has still to copy, and whether a save made it unneeded.</summary>
+        public ChangeKeeper.Go? KeepGo;
+        public readonly Queue<long> KeepTodo = new();
+        public bool KeepDrop;
         /// <summary>The elements selected while each view was the active one (what Hide in View and Override Graphics act on): looked at when the view's graphics are read.</summary>
         public readonly Dictionary<long, HashSet<long>> Touched = [];
     }
@@ -133,6 +137,8 @@ internal static class ChangeFile
         catch (Exception) { }
         // What was noted but not read yet is read now, while the models are still open.
         try { foreach (Document doc in app.Documents) ReadPending(doc, int.MaxValue); } catch (Exception) { }
+        // A go of copies running (a newer core takes over): what it copied is saved and its project closed.
+        try { foreach (Document doc in app.Documents) if (For(doc) is { KeepGo: not null } model) EndKeepGo(doc, model, save: true); } catch (Exception) { }
         _app = null;
         _ui = null;
         lock (Gate) { Models.Clear(); Closing.Clear(); }
@@ -393,6 +399,8 @@ internal static class ChangeFile
     {
         if (For(doc) is not { } model) return;
         lock (Gate) { model.Pending.Clear(); model.Written.Clear(); model.Added.Clear(); model.Started = false; model.Families.Clear(); model.FamilyTries.Clear(); model.Reloaded.Clear(); model.Keeps.Clear(); model.Touched.Clear(); }
+        // A go of copies running: what it copies is in the saved model now, so it is closed at the next idle moment without saving.
+        lock (Gate) if (model.KeepGo is not null) { model.KeepDrop = true; model.KeepTodo.Clear(); }
         // What the groups are made of now is what the model has.
         lock (Gate) foreach (var type in model.GroupShapes.Keys.ToList()) model.GroupShapes[type] = (model.GroupShapes[type].Shape, null);
         Queue(() =>
@@ -655,6 +663,8 @@ internal static class ChangeFile
             var more = false;
             foreach (Document doc in app.Application.Documents)
             {
+                // A go's kept-elements project, open between idle moments: not a model.
+                if (ChangeKeeper.IsKept(doc)) continue;
                 var reading = ReadPending(doc, M.ReadPerIdle, M.ReadBudgetMs);
                 more |= reading;
                 // Only when nothing is waiting to be read: a loaded family's copy, then noting the model's elements.
@@ -1022,11 +1032,21 @@ internal static class ChangeFile
     /// <summary>
     /// Copies the new elements that can't be made again from a line into the kept-elements project next to the change
     /// file (<see cref="ChangeKeeper"/>), at most every <see cref="ChangeFileMath.KeepEveryMs"/> and when the model
-    /// closes; false always (one go takes them all). The model is only read. A go that takes too long stops the
-    /// copies for this session, so Revit never feels heavy.
+    /// closes. The model is only read. At idle moments a go runs a step at a time (bug 159: in one piece it held Revit
+    /// 3 to 15 s): the project opens at one idle moment, each later one copies what fits in
+    /// <see cref="ChangeFileMath.KeepStepMs"/> (one element at least), and the last saves and closes it. When the mouse
+    /// or keyboard is used again, what was copied is saved at once and the rest waits for the next go. True while a go
+    /// runs. When the model closes everything waiting is copied in one piece, as before. A step that takes too long
+    /// stops the copies for this session, so Revit never feels heavy.
     /// </summary>
     private static bool KeepElements(Document doc, Model model, bool now = false)
     {
+        if (model.KeepGo is { } running)
+        {
+            if (KeepStep(doc, model, running, now)) return true;
+            if (!now) return false;
+            // The model closes: the go is saved; what is still waiting goes in one piece below.
+        }
         List<long> ids;
         lock (Gate)
         {
@@ -1046,19 +1066,124 @@ internal static class ChangeFile
         lock (Gate) model.Keeps.ExceptWith(taking);
         var start = UiCost.Start();
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        if (now)
+        {
+            // The model closes: all in one piece (closed without saving is when the copies are needed).
+            try
+            {
+                var elements = taking.Select(id => doc.GetElement(new ElementId(id))).Where(e => e is not null).ToList();
+                ChangeKeeper.Keep(doc, model.Folder, elements!);
+            }
+            catch (Exception ex) { LifelineBugs.Note("capture", "new elements couldn't be kept as copies next to the change file", Safe(() => doc.PathName), ex, "kept copies"); }
+            finally { UiCost.End("Lifeline keeping a copy of new elements", start); }
+            return false;
+        }
+        // The first step: the project opens (and gets the model's levels).
         try
         {
-            var elements = taking.Select(id => doc.GetElement(new ElementId(id))).Where(e => e is not null).ToList();
-            ChangeKeeper.Keep(doc, model.Folder, elements!);
+            var go = ChangeKeeper.Go.Begin(doc, model.Folder);
+            lock (Gate)
+            {
+                model.KeepGo = go;
+                model.KeepDrop = false;
+                model.KeepTodo.Clear();
+                foreach (var id in taking) model.KeepTodo.Enqueue(id);
+            }
         }
         catch (Exception ex) { LifelineBugs.Note("capture", "new elements couldn't be kept as copies next to the change file", Safe(() => doc.PathName), ex, "kept copies"); }
-        finally { UiCost.End("Lifeline keeping a copy of new elements", start); }
-        if (clock.ElapsedMilliseconds > M.KeepLimitMs)
+        finally { UiCost.End("Lifeline opening the kept-elements project", start); }
+        TooSlow(doc, model, clock);
+        return model.KeepGo is not null;
+    }
+
+    /// <summary>One step of the go that runs (see <see cref="KeepElements"/>); true while it still runs.</summary>
+    private static bool KeepStep(Document doc, Model model, ChangeKeeper.Go go, bool now)
+    {
+        // Closed by someone else (a replay saved what it had copied and closed it): what it had still to copy waits for the next go.
+        if (!go.IsOpen) { EndKeepGo(doc, model, save: false); return false; }
+        // Saved or synchronized since the go began: what it copies is in the model now.
+        if (model.KeepDrop) { EndKeepGo(doc, model, save: false); return false; }
+        if (now)
         {
-            lock (Gate) model.KeepOff = true;
-            LifelineBugs.Note("capture", $"keeping copies of new elements took {clock.ElapsedMilliseconds / 1000} s: stopped for this session", Safe(() => doc.PathName), null, "kept copies slow");
+            // The model closes: what the go has still to copy is copied now, and it is saved.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var start = UiCost.Start();
+            try { while (model.KeepTodo.Count > 0 && clock.ElapsedMilliseconds < M.KeepLimitMs / 2) KeepOne(doc, model, go); }
+            finally { UiCost.End("Lifeline keeping a copy of new elements", start); }
+            EndKeepGo(doc, model, save: true);
+            return false;
         }
+        // The user is back (or the go has run long, or copies stopped): what was copied is saved now, the rest waits for the next go.
+        if (M.KeepStopGo(SwitchGate.SinceInput(), unchecked(Environment.TickCount - go.Began), model.KeepOff))
+        {
+            EndKeepGo(doc, model, save: true);
+            return false;
+        }
+        // Revit is in the middle of something: at a later idle moment (the go stays open; it stops once it has run too long).
+        if (doc.IsModifiable || doc.IsReadOnly) return false;
+        if (model.KeepTodo.Count > 0)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var start = UiCost.Start();
+            try { do KeepOne(doc, model, go); while (model.KeepTodo.Count > 0 && clock.ElapsedMilliseconds < M.KeepStepMs); }
+            finally { UiCost.End("Lifeline keeping a copy of new elements", start); }
+            TooSlow(doc, model, clock);
+            return true;
+        }
+        // All copied: the last step saves and closes the project.
+        EndKeepGo(doc, model, save: true);
         return false;
+    }
+
+    /// <summary>Copies the next element waiting in the go (one that is gone is passed over).</summary>
+    private static void KeepOne(Document doc, Model model, ChangeKeeper.Go go)
+    {
+        long id;
+        lock (Gate) { if (model.KeepTodo.Count == 0) return; id = model.KeepTodo.Dequeue(); }
+        try { if (doc.GetElement(new ElementId(id)) is { } element) go.Copy(element); }
+        catch (Exception ex) { LifelineBugs.Note("capture", "a new element couldn't be kept as a copy next to the change file", Safe(() => doc.PathName), ex, "kept copy"); }
+    }
+
+    /// <summary>
+    /// Ends the go: saves what it copied (<paramref name="save"/>) and closes its project, whatever happens. What it
+    /// had still to copy goes back to wait for the next go (unless copies stopped or a save made them unneeded).
+    /// </summary>
+    private static void EndKeepGo(Document doc, Model model, bool save)
+    {
+        ChangeKeeper.Go? go;
+        List<long> rest;
+        bool drop;
+        lock (Gate)
+        {
+            go = model.KeepGo;
+            model.KeepGo = null;
+            rest = model.KeepTodo.ToList();
+            model.KeepTodo.Clear();
+            drop = model.KeepDrop;
+            model.KeepDrop = false;
+            if (!drop && !model.KeepOff) model.Keeps.UnionWith(rest);
+        }
+        if (go is null) return;
+        var start = UiCost.Start();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try { if (save && !drop && go.Unsaved > 0) go.Finish(); }
+        catch (Exception ex) { LifelineBugs.Note("capture", "new elements couldn't be kept as copies next to the change file", Safe(() => doc.PathName), ex, "kept copies"); }
+        finally
+        {
+            go.Close();
+            UiCost.End("Lifeline saving the kept-elements project", start);
+        }
+        // Saved while the go ran: the project may be one nothing names any more (it couldn't be deleted while open).
+        if (drop) Queue(() => TidyFamilies(model.Folder));
+        TooSlow(doc, model, clock);
+    }
+
+    /// <summary>One step that held Revit past <see cref="ChangeFileMath.KeepLimitMs"/>: copies stop for this session.</summary>
+    private static void TooSlow(Document doc, Model model, System.Diagnostics.Stopwatch clock)
+    {
+        if (clock.ElapsedMilliseconds <= M.KeepLimitMs) return;
+        lock (Gate) model.KeepOff = true;
+        LifelineBugs.Note("capture", $"keeping copies of new elements took {clock.ElapsedMilliseconds / 1000} s: stopped for this session", Safe(() => doc.PathName), null, "kept copies slow");
     }
 
     private static bool Waiting(Model model) { lock (Gate) return model.Families.Count > 0; }

@@ -20,6 +20,23 @@ internal static class ChangeKeeper
     /// <summary>The kept-elements project itself (never watched, never offered).</summary>
     public static bool Is(string path) => Path.GetFileName(path) is { } name && (string.Equals(name, M.KeptName, StringComparison.OrdinalIgnoreCase) || string.Equals(name, M.KeptSwapName, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The goes running now (their project is open without a window between Revit's idle moments).</summary>
+    private static readonly List<Go> Running = [];
+
+    /// <summary>
+    /// A document that is a kept-elements project (by its file, or a go's project not saved yet): never a model to
+    /// work on, fill or list. Revit thread only.
+    /// </summary>
+    public static bool IsKept(Document d)
+    {
+        try
+        {
+            lock (Running) if (Running.Count > 0 && Running.Any(g => g.Holds(d))) return true;
+            return Is(d.PathName ?? "");
+        }
+        catch (Exception) { return false; }
+    }
+
     /// <summary>Which copy is whose: the element's UniqueId to its copy's UniqueId in the kept-elements project.</summary>
     public static Dictionary<string, string> ReadMap(string folder)
     {
@@ -199,92 +216,177 @@ internal static class ChangeKeeper
     /// <summary>
     /// Copies <paramref name="elements"/> of <paramref name="doc"/> into the folder's kept-elements project (made the
     /// first time), replacing earlier copies of the same elements. Returns the UniqueIds that now have a copy.
-    /// Call at an idle moment, with no transaction open. <paramref name="doc"/> is only read.
+    /// Call at an idle moment, with no transaction open. <paramref name="doc"/> is only read. All in one go: when the
+    /// model closes and for the field test (at idle moments Lifeline uses <see cref="Go"/> a step at a time).
     /// </summary>
     public static HashSet<string> Keep(Document doc, string folder, IReadOnlyList<Element> elements)
     {
-        var kept = new HashSet<string>(StringComparer.Ordinal);
-        if (elements.Count == 0) return kept;
-        Document? keeper = null;
-        string? swap = null;
-        Dictionary<string, string>? swapMap = null;
+        if (elements.Count == 0) return new HashSet<string>(StringComparer.Ordinal);
+        var go = Go.Begin(doc, folder);
         try
         {
-            Directory.CreateDirectory(folder);
-            var file = FileOf(folder);
-            var fresh = !File.Exists(file);
-            keeper = fresh ? doc.Application.NewProjectDocument(UnitSystem.Metric) : doc.Application.OpenDocumentFile(file);
-            var map = fresh ? new Dictionary<string, string>(StringComparer.Ordinal) : ReadMap(folder);
-            Levels(doc, keeper);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             foreach (var e in elements)
             {
                 // Out of time: the rest have no copy (their lines say why they can't be made, as before).
                 if (clock.ElapsedMilliseconds > M.KeepLimitMs / 2) break;
-                var unique = e.UniqueId;
-                using var t = new Transaction(keeper, "Sketch ProMax: keep a copy");
-                t.Start();
-                Quiet(t);
-                try
-                {
-                    if (map.TryGetValue(unique, out var old) && keeper.GetElement(old) is { } was) keeper.Delete(was.Id);
-                    map.Remove(unique);
-                    // A group edited again: the copy before it goes with its type, so this copy brings the type as it is now.
-                    if (e is Group edited)
-                    {
-                        var name = edited.GroupType.Name;
-                        foreach (var stale in new FilteredElementCollector(keeper).OfClass(typeof(GroupType)).Where(t => t.Name == name).Select(t => t.Id).ToList())
-                        {
-                            foreach (var placed in new FilteredElementCollector(keeper).OfClass(typeof(Group)).Where(g => g.GetTypeId() == stale).Select(g => g.Id).ToList()) keeper.Delete(placed);
-                            if (keeper.GetElement(stale) is not null) keeper.Delete(stale);
-                        }
-                    }
-                    // Something drawn in a view (a detail group) is copied view to view, into a drafting view of the kept-elements project.
-                    var copies = e.ViewSpecific && doc.GetElement(e.OwnerViewId) is View drawnIn
-                        ? ElementTransformUtils.CopyElements(drawnIn, [e.Id], Details(keeper), Transform.Identity, Options())
-                        : ElementTransformUtils.CopyElements(doc, [e.Id], keeper, Transform.Identity, Options());
-                    var copy = (e is Group ? copies.Select(keeper.GetElement).OfType<Group>().FirstOrDefault(g => g.GroupId == ElementId.InvalidElementId) : null)
-                        ?? Main(keeper, copies, e, e.Category?.Id.Value ?? 0) ?? throw new InvalidOperationException("Revit copied nothing");
-                    var copyUnique = copy.UniqueId;
-                    if (t.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit refused the copy");
-                    map[unique] = copyUnique;
-                    kept.Add(unique);
-                }
-                catch (Exception ex)
-                {
-                    if (t.GetStatus() == TransactionStatus.Started) t.RollBack();
-                    LifelineBugs.Note("capture", $"a new element couldn't be kept as a copy ({Safe(() => e.Category?.Name) ?? "no category"})", Safe(() => doc.PathName), ex, "kept copy " + Safe(() => e.Category?.Name));
-                }
+                go.Copy(e);
             }
-            if (fresh) keeper.SaveAs(file, new SaveAsOptions { OverwriteExistingFile = true, MaximumBackups = 1 });
-            else
-                try { keeper.Save(); }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
+            go.Finish();
+        }
+        finally { go.Close(); }
+        return go.Kept;
+    }
+
+    /// <summary>
+    /// One go of copying into the kept-elements project, in steps that each hold Revit only briefly (bug 159: one go
+    /// held Revit 3 to 15 s): <see cref="Begin"/> opens the project, <see cref="Copy"/> copies one element, and
+    /// <see cref="Finish"/> saves and closes it. Between steps Revit carries on (the user, the chat's calls). The
+    /// project is open without a window only while a go runs; <see cref="Close"/> always closes it.
+    /// </summary>
+    public sealed class Go
+    {
+        private readonly Document _doc;
+        private readonly string _folder, _file;
+        private readonly bool _fresh;
+        private readonly Dictionary<string, string> _map;
+        private Document? _keeper;
+
+        /// <summary>The UniqueIds that got their copy in this go.</summary>
+        public readonly HashSet<string> Kept = new(StringComparer.Ordinal);
+
+        /// <summary>Copies made in this go that are not saved yet.</summary>
+        public int Unsaved { get; private set; }
+
+        /// <summary>When the go began (Environment.TickCount).</summary>
+        public readonly int Began = Environment.TickCount;
+
+        public bool IsOpen => _keeper is { IsValidObject: true };
+
+        public string Folder => _folder;
+
+        /// <summary>Whether <paramref name="d"/> is this go's kept-elements project.</summary>
+        public bool Holds(Document d)
+        {
+            try { return _keeper is { IsValidObject: true } k && k.Equals(d); } catch (Exception) { return false; }
+        }
+
+        private Go(Document doc, string folder, string file, bool fresh, Dictionary<string, string> map, Document keeper)
+        {
+            (_doc, _folder, _file, _fresh, _map, _keeper) = (doc, folder, file, fresh, map, keeper);
+        }
+
+        /// <summary>Opens (or makes) the folder's kept-elements project and gives it the model's levels. The first step.</summary>
+        public static Go Begin(Document doc, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            var file = FileOf(folder);
+            var fresh = !File.Exists(file);
+            var keeper = fresh ? doc.Application.NewProjectDocument(UnitSystem.Metric) : doc.Application.OpenDocumentFile(file);
+            var go = new Go(doc, folder, file, fresh, fresh ? new Dictionary<string, string>(StringComparer.Ordinal) : ReadMap(folder), keeper);
+            lock (Running) Running.Add(go);
+            try { Levels(doc, keeper); }
+            catch (Exception) { go.Close(); throw; }
+            return go;
+        }
+
+        /// <summary>Copies one element into the project (replacing its earlier copy); true when it has its copy now. One step.</summary>
+        public bool Copy(Element e)
+        {
+            if (_keeper is not { IsValidObject: true } keeper) return false;
+            var doc = _doc;
+            var map = _map;
+            string unique;
+            try { if (!e.IsValidObject) return false; unique = e.UniqueId; }
+            catch (Exception) { return false; }
+            using var t = new Transaction(keeper, "Sketch ProMax: keep a copy");
+            t.Start();
+            Quiet(t);
+            try
+            {
+                if (map.TryGetValue(unique, out var old) && keeper.GetElement(old) is { } was) keeper.Delete(was.Id);
+                map.Remove(unique);
+                // A group edited again: the copy before it goes with its type, so this copy brings the type as it is now.
+                if (e is Group edited)
                 {
-                    // Revit couldn't save the project over itself ("Saving failed"): saved under another name, which takes the file's place once it is closed.
-                    swap = Path.Combine(folder, M.KeptSwapName);
-                    keeper.SaveAs(swap, new SaveAsOptions { OverwriteExistingFile = true, MaximumBackups = 1 });
-                    swapMap = map;
+                    var name = edited.GroupType.Name;
+                    foreach (var stale in new FilteredElementCollector(keeper).OfClass(typeof(GroupType)).Where(t => t.Name == name).Select(t => t.Id).ToList())
+                    {
+                        foreach (var placed in new FilteredElementCollector(keeper).OfClass(typeof(Group)).Where(g => g.GetTypeId() == stale).Select(g => g.Id).ToList()) keeper.Delete(placed);
+                        if (keeper.GetElement(stale) is not null) keeper.Delete(stale);
+                    }
                 }
-            if (swap is null) File.WriteAllLines(MapOf(folder), M.WriteMade(map));
+                // Something drawn in a view (a detail group) is copied view to view, into a drafting view of the kept-elements project.
+                var copies = e.ViewSpecific && doc.GetElement(e.OwnerViewId) is View drawnIn
+                    ? ElementTransformUtils.CopyElements(drawnIn, [e.Id], Details(keeper), Transform.Identity, Options())
+                    : ElementTransformUtils.CopyElements(doc, [e.Id], keeper, Transform.Identity, Options());
+                var copy = (e is Group ? copies.Select(keeper.GetElement).OfType<Group>().FirstOrDefault(g => g.GroupId == ElementId.InvalidElementId) : null)
+                    ?? Main(keeper, copies, e, e.Category?.Id.Value ?? 0) ?? throw new InvalidOperationException("Revit copied nothing");
+                var copyUnique = copy.UniqueId;
+                if (t.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit refused the copy");
+                map[unique] = copyUnique;
+                Kept.Add(unique);
+                Unsaved++;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (t.GetStatus() == TransactionStatus.Started) t.RollBack();
+                LifelineBugs.Note("capture", $"a new element couldn't be kept as a copy ({Safe(() => e.Category?.Name) ?? "no category"})", Safe(() => doc.PathName), ex, "kept copy " + Safe(() => e.Category?.Name));
+                return false;
+            }
         }
-        finally
+
+        /// <summary>Saves the project and its map, then closes it. The last step (call <see cref="Close"/> after it, whatever happens).</summary>
+        public void Finish()
         {
-            try { keeper?.Close(false); } catch (Exception) { }
-            Backups(folder);
+            if (_keeper is not { IsValidObject: true } keeper) return;
+            string? swap = null;
+            try
+            {
+                if (_fresh) keeper.SaveAs(_file, new SaveAsOptions { OverwriteExistingFile = true, MaximumBackups = 1 });
+                else
+                    try { keeper.Save(); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        // Revit couldn't save the project over itself ("Saving failed"): saved under another name, which takes the file's place once it is closed.
+                        swap = Path.Combine(_folder, M.KeptSwapName);
+                        keeper.SaveAs(swap, new SaveAsOptions { OverwriteExistingFile = true, MaximumBackups = 1 });
+                    }
+                if (swap is null) File.WriteAllLines(MapOf(_folder), M.WriteMade(_map));
+            }
+            finally { Close(); }
+            if (swap is not null)
+            {
+                File.Copy(swap, FileOf(_folder), true);
+                File.WriteAllLines(MapOf(_folder), M.WriteMade(_map));
+                try { File.Delete(swap); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            Unsaved = 0;
         }
-        if (swap is not null && swapMap is not null)
+
+        /// <summary>Closes the project without saving (what this go copied since its last save is not kept), whatever happens.</summary>
+        public void Close()
         {
-            File.Copy(swap, FileOf(folder), true);
-            File.WriteAllLines(MapOf(folder), M.WriteMade(swapMap));
-            try { File.Delete(swap); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { if (_keeper is { IsValidObject: true } k) k.Close(false); } catch (Exception) { }
+            _keeper = null;
+            lock (Running) Running.Remove(this);
+            Backups(_folder);
         }
-        return kept;
     }
 
     /// <summary>For a replay: opens the folder's kept-elements project (no window); null when there is none. The caller closes it with <see cref="Close"/>.</summary>
     public static Document? Open(Autodesk.Revit.ApplicationServices.Application app, string folder)
     {
+        // A go of copies has the project open: what it copied is saved and it is closed first (the go carries on later).
+        List<Go> open;
+        lock (Running) open = Running.Where(g => string.Equals(g.Folder, folder, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var go in open)
+        {
+            try { go.Finish(); }
+            catch (Exception ex) { LifelineBugs.Note("capture", "new elements couldn't be kept as copies next to the change file", null, ex, "kept copies"); }
+            finally { go.Close(); }
+        }
         var file = FileOf(folder);
         return File.Exists(file) ? app.OpenDocumentFile(file) : null;
     }

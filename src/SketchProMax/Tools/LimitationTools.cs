@@ -158,7 +158,7 @@ public sealed class CreateLegendTool : IRevitTool
         else tried.Add(LegendSeeds.Legends(doc).Count == 0 ? "this model: no legends" : $"this model: no legend matches '{wanted}'");
 
         // 2. Other open models.
-        foreach (var other in app.Application.Documents.Cast<Document>().Where(d => !d.Equals(doc) && !d.IsFamilyDocument && !d.IsLinked))
+        foreach (var other in app.Application.Documents.Cast<Document>().Where(d => !d.Equals(doc) && !d.IsFamilyDocument && !d.IsLinked && !SketchProMax.Revit.ChangeKeeper.IsKept(d)))
         {
             var legend = Pick(LegendSeeds.Legends(other));
             if (legend is null) { tried.Add($"open model '{other.Title}': no {(string.IsNullOrEmpty(wanted) ? "legends" : $"legend matching '{wanted}'")}"); continue; }
@@ -250,7 +250,7 @@ public sealed class SaveLegendSeedTool : IRevitTool
     {
         var doc = app.ActiveUIDocument.Document;
         var wanted = args.OptString("legend")?.Trim();
-        var candidates = new[] { doc }.Concat(app.Application.Documents.Cast<Document>().Where(d => !d.Equals(doc) && !d.IsFamilyDocument && !d.IsLinked))
+        var candidates = new[] { doc }.Concat(app.Application.Documents.Cast<Document>().Where(d => !d.Equals(doc) && !d.IsFamilyDocument && !d.IsLinked && !SketchProMax.Revit.ChangeKeeper.IsKept(d)))
             .SelectMany(LegendSeeds.Legends).ToList();
         var legend = string.IsNullOrEmpty(wanted)
             ? candidates.FirstOrDefault()
@@ -649,7 +649,7 @@ public sealed class AddLegendComponentsTool : IRevitTool
             return copy;
         }
 
-        foreach (var other in app.Application.Documents.Cast<Document>().Where(d => !d.Equals(doc) && !d.IsFamilyDocument && !d.IsLinked))
+        foreach (var other in app.Application.Documents.Cast<Document>().Where(d => !d.Equals(doc) && !d.IsFamilyDocument && !d.IsLinked && !SketchProMax.Revit.ChangeKeeper.IsKept(d)))
             if (CopyFrom(other, $"the open model '{other.Title}'", out note) is { } copy) return copy;
 
         var seeds = new List<(string Path, string Label)>();
