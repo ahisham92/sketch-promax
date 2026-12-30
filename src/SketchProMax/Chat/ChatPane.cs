@@ -2347,6 +2347,15 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         {
             // While a task runs the box stays open: the message reaches Claude at the next step boundary.
             var note = _input.Text.Trim();
+            // A shrink (or a turn of Sketch ProMax's own) has no steps to hand a message to: the message waits in line and
+            // goes by itself when it ends, instead of staying in the box until Send is pressed again (bug 199).
+            if (ChatWork.HoldTyped(_turn.Planning, _control is not null, note.Length))
+            {
+                _input.Clear();
+                HoldTyped(note, _turn.Shrinking);
+                if (_pending.Count > 0) Status("Got it. Attachments go with your next message, after this.", spin: true);
+                return;
+            }
             if (_turn.Planning || _control is null || note.Length == 0)
             {
                 Status(note.Length == 0 && !_turn.Planning ? "Type a message first; Sketch ProMax gets it after the current item." : "Sketch ProMax is still answering. Wait for it, or press Stop.", spin: true);
@@ -2386,6 +2395,17 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         if (StartBrief(text, attachments)) return; // a brief card first; the choice on it runs the turn
         // Code that did this kind of work before is named with the message, so it is adapted and not written again.
         await RunTurn(text, attachments, "", hint: FocusHint(text, attachments) + TakeAsides() + (Run is { Active: true } ? "" : SketchProMax.Tools.WorkedCode.HintFor(text)));
+    }
+
+    /// <summary>A message sent while a turn without steps runs: on screen at once, sent by itself when the turn ends (bug 199).</summary>
+    private void HoldTyped(string text, bool shrinking)
+    {
+        var id = "held-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        _s.Held.Add((id, text));
+        Add(new ChatItem { Kind = "user", Text = text });
+        Add(new ChatItem { Kind = "note", Name = "ack:" + id, Text = ChatWork.HeldText(shrinking) });
+        Tools.ActivityLog.Note("message_held", shrinking ? "sent while the chat was shrinking; goes when it ends" : "sent while Sketch ProMax answered on its own; goes when it ends");
+        Save();
     }
 
     /// <summary>The answer to a status question from the job list (ChatFocus.StatusLine); "" when it isn't one or nothing runs.</summary>
@@ -3195,6 +3215,9 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         var left = new List<(string Id, string Text)>();
         if (_control is not null) left = EndJob(stopped ? "stopped" : _turn?.Outcome ?? "done", time);
         else if (time is not null) Note(time);
+        // Messages that waited for a shrink or a turn without steps go with them (bug 199).
+        left.AddRange(_s.Held);
+        _s.Held.Clear();
         MarkRunningTools("stopped");
         _turn = null;
         CrewCoordinatorDoes(null);
@@ -3215,19 +3238,19 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         Save();
         ShowStatus();
         TrimDrawn();
-        // Messages sent during the task that no step picked up: sent now as the next message, however the answer ended
-        // (finished, Stop, killed, failed or stuck), so they never wait behind a dead answer (bug 68). Back in the box only
-        // when they can't go (a model switch waits, or the chat isn't ready).
-        SendLeftover(left, hold: !Hidden && _pendingModel is not null, stopped);
-        if (!Hidden) ShrinkIfLong(ended, stopped || left.Count > 0);
-        if (ended is { Planning: false, Shrinking: false } && !stopped && ended.Outcome == "done") Finished(ended);
-        // A kind picked while it answered: the chat switches now (in the background it is only kept for the next message).
+        // A kind picked while it answered: the chat switches now, before the messages that waited go, so they reach the kind picked (in the background it is only kept for the next message).
         if (_pendingType is { } kind)
         {
             _pendingType = null;
             if (Hidden) _conv.Type = kind;
             else SetChatType(kind);
         }
+        // Messages sent during the task that no step picked up: sent now as the next message, however the answer ended
+        // (finished, Stop, killed, failed or stuck), so they never wait behind a dead answer (bug 68). Back in the box only
+        // when they can't go (a model switch waits, or the chat isn't ready).
+        SendLeftover(left, hold: !Hidden && _pendingModel is not null, stopped);
+        if (!Hidden) ShrinkIfLong(ended, stopped || left.Count > 0);
+        if (ended is { Planning: false, Shrinking: false } && !stopped && ended.Outcome == "done") Finished(ended);
         // Jobs that finished while the main chat answered report back now.
         Later(FlushReports, DispatcherPriority.Background);
         // Requests handed over from another chat go to the coordinator next.

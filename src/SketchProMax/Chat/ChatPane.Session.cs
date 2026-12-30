@@ -50,6 +50,8 @@ internal sealed partial class ChatPane
         public readonly List<int> Reports = [];
         public DispatcherTimer? ReportTimer, JobClock;
         public bool JobsQueued;
+        // Messages sent while a turn without steps ran (a shrink, a turn of Sketch ProMax's own): they go when it ends (bug 199).
+        public readonly List<(string Id, string Text)> Held = [];
         public int? ViewJob;
         public readonly Dictionary<string, ParkedEngine> Parked = new();
         public DateTime WatchedAt;

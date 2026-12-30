@@ -89,4 +89,15 @@ internal static class ChatWork
     /// switch waiting (<paramref name="hold"/>), the pane closing or a chat not ready keeps them back.
     /// </summary>
     public static bool LeftoverGoes(bool hold, bool closing, bool ready) => !hold && !closing && ready;
+
+    /// <summary>
+    /// A message sent while a turn runs that has no steps to take it (a shrink, a turn Sketch ProMax sent on its own) waits
+    /// in line and goes when that turn ends. A brief being planned keeps its own rule, and an empty box sends nothing.
+    /// </summary>
+    public static bool HoldTyped(bool planning, bool hasSteps, int length) => !planning && !hasSteps && length > 0;
+
+    /// <summary>The line under a message that waits (<see cref="HoldTyped"/>).</summary>
+    public static string HeldText(bool shrinking) => shrinking
+        ? "Got it. The chat is being shrunk; this goes by itself as soon as that ends."
+        : "Got it. This goes by itself as soon as the current answer ends.";
 }
