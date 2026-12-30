@@ -116,6 +116,9 @@ internal static class IssueGate
             for (var done = false; !done;)
             {
                 if (stopping()) return null;
+                // Not back to back under the user's hand: wait while they work in Revit (bug 180).
+                await Revit.GiveWay.WaitAsync(stopping, "issue_check").ConfigureAwait(false);
+                if (stopping()) return null;
                 var step = i;
                 done = await App.Dispatcher.InvokeAsync(app => Named(app, () => checking.Step(app, step, StepBudgetMs))).ConfigureAwait(false);
             }
