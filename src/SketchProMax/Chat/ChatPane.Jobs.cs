@@ -198,6 +198,8 @@ internal sealed partial class ChatPane
         public readonly HashSet<string> RevitJobs = new(StringComparer.Ordinal);
         public readonly Dictionary<string, (string Text, bool Failed)> Answers = new(StringComparer.Ordinal);
         public bool HandingOver;
+        /// <summary>How much the job's latest request held (tokens, from the stream), and its first in this conversation (bug 181).</summary>
+        public long Context, FirstContext;
     }
 
     private JobBoard? _board { get => _s.Board; set => _s.Board = value; }
@@ -617,6 +619,11 @@ internal sealed partial class ChatPane
         var now = DateTime.UtcNow;
         switch (e)
         {
+            case ContextEvent context:
+                // How big the conversation is: past JobHandover.TooBig it is handed over at the end of the step (bug 181).
+                run.Context = context.Tokens;
+                if (run.FirstContext == 0) run.FirstContext = context.Tokens;
+                return;
             case InitEvent init:
                 if (init.SessionId.Length > 0) JobSessions.Set(JobsFolder(_conv), run.Job.Key, init.SessionId);
                 var address = run.Engine.McpAddress;
@@ -707,6 +714,14 @@ internal sealed partial class ChatPane
         if (end.IsError && run.Resumed && !run.Retried && message.IndexOf("No conversation found", StringComparison.OrdinalIgnoreCase) >= 0)
         {
             Restart(run);
+            return;
+        }
+        // "Prompt is too long": sending it a message again only fails again (job 11, 30 Dec 2026: two tries, then it stopped).
+        // It is handed over to a fresh conversation instead, twice at most; if that can't be done it ends as before (bug 181).
+        if (end.IsError && JobHandover.IsTooLong(message) && !run.HandingOver && run.Job.TooLongHandovers < JobHandover.MaxTooLong)
+        {
+            run.Job.TooLongHandovers++;
+            _ = TooLongAsync(run, end);
             return;
         }
         string summary;
@@ -805,7 +820,9 @@ internal sealed partial class ChatPane
         int limit;
         try { limit = AgentSettings.Load().ChatJobHandoverSteps; }
         catch (Exception) { limit = JobHandover.DefaultSteps; }
-        return limit > 0 && run.Job.SessionSteps >= limit && SafeToHandOver(run);
+        // By size as well as by steps (bug 181): a few steps with big answers can fill a conversation long before 40.
+        var due = (limit > 0 && run.Job.SessionSteps >= limit) || (run.Job.SessionSteps >= JobHandover.MinSteps && JobHandover.TooBig(run.Context, run.FirstContext));
+        return due && SafeToHandOver(run);
     }
 
     private static bool SafeToHandOver(JobRun run) =>
@@ -816,10 +833,10 @@ internal sealed partial class ChatPane
     /// with everything that matters from the old conversation (JobHandover.Build). The transcript is read off Revit's
     /// thread. When it can't be read, the job simply carries on where it is.
     /// </summary>
-    private void HandOverSoon(JobRun run) => _ = HandOverAsync(run).ContinueWith(t => Tools.ActivityLog.Note("job_handover_failed",
+    private void HandOverSoon(JobRun run) => _ = HandOverAsync(run, "").ContinueWith(t => Tools.ActivityLog.Note("job_handover_failed",
         $"job {run.Job.Number}: {t.Exception?.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
 
-    private async Task HandOverAsync(JobRun run)
+    private async Task<bool> HandOverAsync(JobRun run, string why)
     {
         run.HandingOver = true;
         var key = run.Job.Key;
@@ -827,13 +844,13 @@ internal sealed partial class ChatPane
         var steps = run.Job.SessionSteps;
         var read = session is null ? null : await On(Task.Run(() => HistoryArchive.Find(session)));
         // It moved on meanwhile (it ended or was stopped): nothing to hand over.
-        if (!_runs.TryGetValue(key, out var still) || still != run) return;
+        if (!_runs.TryGetValue(key, out var still) || still != run) return false;
         if (read is null)
         {
             Tools.ActivityLog.Note("job_handover_skipped", $"job {run.Job.Number}: its conversation's transcript wasn't found");
             run.Job.SessionSteps = 0; // asked again after as many steps more
             run.HandingOver = false;
-            return;
+            return false;
         }
         // Built while it thinks on: it is handed over only if no new step started meanwhile (else at the end of a later step).
         var answers = new Dictionary<string, (string Text, bool Failed)>(run.Answers);
@@ -846,20 +863,33 @@ internal sealed partial class ChatPane
             Tools.ActivityLog.Note("job_handover_failed", $"job {job.Number}: {ex.GetBaseException().Message}");
             job.SessionSteps = 0;
             run.HandingOver = false;
-            return;
+            return false;
         }
-        if (!_runs.TryGetValue(key, out still) || still != run || _board is not { } board || job.State == JobBoard.Stopped) return;
+        if (!_runs.TryGetValue(key, out still) || still != run || _board is not { } board || job.State == JobBoard.Stopped) return false;
         if (!SafeToHandOver(run) || run.Answers.Keys.Any(id => !answers.ContainsKey(id)))
         {
             run.HandingOver = false;
-            return;
+            return false;
         }
         // Ended and started again at once, so its place among the jobs running is kept.
         var files = run.Message.Files;
         EndRun(run, kill: true);
-        Tools.ActivityLog.Note("job_handover", $"job {job.Number}: after {steps} steps, {text.Length:N0} characters");
-        board.AddNote(job, $"Carries on in a fresh conversation after {steps} steps, with your messages, what it did and what is left, so each step is quicker.", DateTime.UtcNow);
+        Tools.ActivityLog.Note("job_handover", $"job {job.Number}: after {steps} steps, {text.Length:N0} characters" + (run.Context > 0 ? $", {run.Context:N0} tokens" : "") + why);
+        board.AddNote(job, why.Length > 0
+            ? "Its conversation grew too long for one request, so it carries on in a fresh one with your messages, what it did and what is left."
+            : $"Carries on in a fresh conversation after {steps} steps, with your messages, what it did and what is left, so each step is quicker.", DateTime.UtcNow);
         await StartRun(job, new JobMessage(text, files), handover: true);
+        return true;
+    }
+
+    private async Task TooLongAsync(JobRun run, ResultEvent end)
+    {
+        bool moved;
+        try { moved = await HandOverAsync(run, " (its conversation was too long for one request)"); }
+        catch (Exception ex) { moved = false; Tools.ActivityLog.Note("job_handover_failed", $"job {run.Job.Number}: {ex.GetBaseException().Message}"); }
+        if (moved) return;
+        run.Job.TooLongHandovers = JobHandover.MaxTooLong; // not again: it ends the usual way
+        if (_runs.TryGetValue(run.Job.Key, out var still) && still == run) OnJobResult(run, end);
     }
 
     /// <summary>The job's session is gone: the same run starts again from its task in a new session.</summary>
