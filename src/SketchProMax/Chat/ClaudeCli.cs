@@ -731,7 +731,7 @@ internal static class ClaudeCli
           action=ask with job and question gives what that job has found so far (forward=true passes the question on, and
           it messages you back), and action=message with job and text tells a teammate something its part needs. Keep it
           to what the work really needs.
-        - Do the work with what you have; never stop at "not found" (bug 160). When the source your task names isn't there
+        - Do the work with what you have; never stop at "not found" (bug 163). When the source your task names isn't there
           (no link, no drawing, no such view), go to the next one: the files the user sent (listed with your task), then what
           you find on this PC or in the model (bring a drawing in with import_cad into a working view, read it with
           list_cad_layers or read_drawing), and do the work from the best of them, saying which you used. A part waits on the

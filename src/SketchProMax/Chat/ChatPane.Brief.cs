@@ -32,7 +32,7 @@ internal sealed partial class ChatPane
         if (_install is null || !PromptBriefs.ShouldPlan(_briefMode, text)) return false;
         // A small ask about what is selected or shown, or a correction of the last answer: it runs at once (ChatFocus).
         if (FocusHint(text, attachments).Length > 0) return false;
-        // An answer to the chat's own open questions runs as typed: the work waits on no new card (bug 160).
+        // An answer to the chat's own open questions runs as typed: the work waits on no new card (bug 163).
         if (PromptBriefs.AnswersOpenQuestions(text, _conv.Questions, DateTime.UtcNow)) return false;
         var turn = _turn = new Turn { Planning = true, Cancel = new CancellationTokenSource() };
         _lastActivity = DateTime.UtcNow;

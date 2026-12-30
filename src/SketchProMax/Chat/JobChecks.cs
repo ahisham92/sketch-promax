@@ -164,7 +164,7 @@ internal static class JobReview
         "even when every level matches. A method the task allows \"or another way\" doesn't excuse a result that looks worse than the " +
         "reference.\n" +
         "3b. A part the job left waiting on the user, or not done because a source wasn't found, is NOT DONE when the files the user " +
-        "sent (listed with the task) or the chat already give what it needed: say which file or answer it should have used (bug 160).\n" +
+        "sent (listed with the task) or the chat already give what it needed: say which file or answer it should have used (bug 163).\n" +
         "4. When the work was a berth's submission drawings or sheets, also call submission_format (action=check, berths): every line " +
         "it lists for those berths is a part that is NOT DONE. When it was a submission run's berth job, also call prepare_submission " +
         "(action=status, berths): every stage it does not show done is NOT DONE.\n" +

@@ -198,7 +198,7 @@ internal static class ChatRecall
     public const int MaxSentFiles = 12;
 
     /// <summary>
-    /// The files the user attached in <paramref name="chats"/> (bug 160), newest first, each with its path, when, and the start
+    /// The files the user attached in <paramref name="chats"/> (bug 163), newest first, each with its path, when, and the start
     /// of the message it came with, so a job knows which file is for which work. The 30 Dec WE job never saw the WE CAD the
     /// user had attached, searched the PC, and asked for its path. "" when there are none.
     /// </summary>

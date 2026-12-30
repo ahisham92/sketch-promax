@@ -427,21 +427,14 @@ public sealed class ExportPdfTool : IRevitTool
         bool Stopping() => job.CancelRequested || chat?.Halting == true;
         try
         {
-            var checking = await App.Dispatcher.InvokeAsync(app =>
+            var run = await IssueGate.InSteps(app =>
             {
                 var doc = app.ActiveUIDocument?.Document ?? throw new InvalidOperationException("No model is open in Revit any more.");
                 var sheets = ids.Select(id => doc.GetElement(id)).OfType<ViewSheet>().ToList();
                 if (sheets.Count != ids.Count) throw new InvalidOperationException("A sheet to export was deleted, or another model is active now.");
                 return IssueGate.Begin(app, sheets, null, null, checkFolder);
-            }).ConfigureAwait(false);
-            for (var i = 0; i < checking.Count; i++)
-            {
-                CancelPoint.Stop("Submit check", i, checking.Count);
-                if (Stopping()) return ToolResult.Error($"{CancelPoint.Stopped}. The issue check did not finish; nothing was exported.");
-                var step = i;
-                await App.Dispatcher.InvokeAsync(app => { checking.Step(app, step); return true; }).ConfigureAwait(false);
-            }
-            var run = await App.Dispatcher.InvokeAsync(app => checking.Finish(app)).ConfigureAwait(false);
+            }, Stopping).ConfigureAwait(false);
+            if (run is null) return ToolResult.Error($"{CancelPoint.Stopped}. The issue check did not finish; nothing was exported.");
             if (run.Blocked) return Refused(run, ids.Count);
             if (Stopping()) return ToolResult.Error($"{CancelPoint.Stopped}. The issue check was clear, but nothing was exported.");
             if (SheetBySheet.Wanted(args, ids.Count)) return await ExportInSteps(Stopping, args).ConfigureAwait(false);

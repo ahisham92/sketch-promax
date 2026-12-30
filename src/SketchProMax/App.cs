@@ -255,6 +255,8 @@ public sealed class App : IExternalApplication
         // Revit closed during a field test last time: its report of what ran, then the user is told once.
         try { Tools.FieldTest.AfterStart(); } catch (Exception) { }
         try { ClaudeRegistration.Ensure(); } catch (Exception) { }
+        // SiteTwin films: the renderer (its own process) starts again when it was left on.
+        try { SiteTwin.SiteTwinFilms.StartIfOn(); } catch (Exception) { }
         // The owner's changes to keys given out (a shorter date, a cancelled key), kept for offline days.
         try { await Licensing.LicenseState.RefreshChangesAsync(stop).ConfigureAwait(false); } catch (Exception) { }
         // Moves a manifest from an older release onto the one fixed loader path, once; writes nothing when settled.

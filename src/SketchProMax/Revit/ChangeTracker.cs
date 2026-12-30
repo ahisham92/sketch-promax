@@ -21,7 +21,11 @@ internal static class ChangeTracker
         public HashSet<long> Changed = [];
         public HashSet<long> Deleted = [];
         public bool Overflow;
+        /// <summary>Raised at every change of the model (never reset, unlike the ids): see <see cref="Version"/>.</summary>
+        public long Version;
     }
+
+    private static long _versions;
 
     private const int Cap = 100_000;
     private static readonly Dictionary<string, Log> Logs = new(StringComparer.OrdinalIgnoreCase);
@@ -48,11 +52,23 @@ internal static class ChangeTracker
 
     private static string Key(Document doc) => doc.Title;
 
-    private static Log For(Document doc) => Logs.TryGetValue(Key(doc), out var log) ? log : Logs[Key(doc)] = new Log { Since = _started };
+    private static Log For(Document doc) => Logs.TryGetValue(Key(doc), out var log) ? log : Logs[Key(doc)] = new Log { Since = _started, Version = ++_versions };
+
+    /// <summary>
+    /// A number that changes whenever the model changes (any transaction, undo, redo, a sync bringing others' work, a
+    /// link reload), and differs for a model opened again: a reading kept with it is still current while it is the same.
+    /// Null when changes are not being watched (the tracker didn't start): then nothing read earlier is current.
+    /// </summary>
+    public static long? Version(Document doc)
+    {
+        if (_app is null) return null;
+        try { lock (Logs) return For(doc).Version; }
+        catch (Exception) { return null; }
+    }
 
     private static void OnOpened(object? sender, DocumentOpenedEventArgs e)
     {
-        try { if (e.Document is { IsFamilyDocument: false } doc) lock (Logs) Logs[Key(doc)] = new Log { Since = DateTime.Now }; } catch (Exception) { }
+        try { if (e.Document is { IsFamilyDocument: false } doc) lock (Logs) Logs[Key(doc)] = new Log { Since = DateTime.Now, Version = ++_versions }; } catch (Exception) { }
     }
 
     private static void OnClosing(object? sender, DocumentClosingEventArgs e)
@@ -69,6 +85,7 @@ internal static class ChangeTracker
             lock (Logs)
             {
                 var log = For(doc);
+                log.Version = ++_versions;
                 if (log.Overflow) return;
                 foreach (var id in e.GetAddedElementIds().Concat(e.GetModifiedElementIds())) log.Changed.Add(id.Value);
                 foreach (var id in e.GetDeletedElementIds()) log.Deleted.Add(id.Value);

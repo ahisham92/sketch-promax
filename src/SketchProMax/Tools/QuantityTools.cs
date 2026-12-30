@@ -356,50 +356,12 @@ public sealed class BoqCheckTool : IRevitTool
             }
         }
 
-        // Double counting: unjoined overlapping concrete.
-        var doubles = new List<(long a, string aType, long b, string bType, double m3)>();
-        var pairsCapped = false; var doubleTotal = 0.0; var doubleSkippedInPlace = 0; var doubleByPair = new Dictionary<string, double>();
-        if (args.OptBool("double_counting", true))
-        {
-            var cats = new[] { BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Floors, BuiltInCategory.OST_Walls, BuiltInCategory.OST_StructuralFoundation };
-            var concrete = cats.SelectMany(c => new FilteredElementCollector(doc).OfCategory(c).WhereElementIsNotElementType())
-                .Where(e => e.get_BoundingBox(null) != null && Measure.MaterialName(doc, e).IndexOf("concrete", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
-            var index = new BoxIndex<Element>(10);
-            foreach (var e in concrete) { var b = e.get_BoundingBox(null); index.Add(e, b.Min, b.Max); }
-            var solids = new Dictionary<long, Solid?>();
-            Solid? SolidOf(Element e)
-            {
-                if (solids.TryGetValue(e.Id.Value, out var s)) return s;
-                var all = e.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine })?.SelectMany(g => g is GeometryInstance gi ? gi.GetInstanceGeometry().Cast<GeometryObject>() : [g]).OfType<Solid>().Where(x => x.Volume > 1e-9).ToList() ?? [];
-                Solid? u = null;
-                foreach (var x in all) { try { u = u is null ? x : BooleanOperationsUtils.ExecuteBooleanOperation(u, x, BooleanOperationsType.Union); } catch (Autodesk.Revit.Exceptions.InvalidOperationException) { } }
-                return solids[e.Id.Value] = u;
-            }
-            var pairs = 0;
-            doubleSkippedInPlace = concrete.Count(InPlace.Is);
-            concrete = concrete.Where(e => !InPlace.Is(e)).ToList();
-            foreach (var a in concrete)
-            {
-                var ab = a.get_BoundingBox(null);
-                foreach (var b in index.Overlapping(ab.Min, ab.Max, -0.01))
-                {
-                    if (b.Id.Value <= a.Id.Value || JoinGeometryUtils.AreElementsJoined(doc, a, b)) continue;
-                    if (++pairs > 200000) { pairsCapped = true; goto capped; }
-                    if (SolidOf(a) is not { } sa || SolidOf(b) is not { } sb2) continue;
-                    double v;
-                    try { v = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb2, BooleanOperationsType.Intersect)?.Volume ?? 0; }
-                    catch (Autodesk.Revit.Exceptions.InvalidOperationException) { continue; }
-                    var m3 = v * Math.Pow(0.3048, 3);
-                    if (m3 < 0.001) continue;
-                    doubleTotal += m3;
-                    var key = $"{a.Category?.Name} / {b.Category?.Name}";
-                    doubleByPair[key] = (doubleByPair.TryGetValue(key, out var acc) ? acc : 0) + m3;
-                    if (doubles.Count < 200) doubles.Add((a.Id.Value, Measure.TypeName(a), b.Id.Value, Measure.TypeName(b), Math.Round(m3, 3)));
-                }
-            }
-        }
-
-        capped:
+        // Double counting: unjoined overlapping concrete, all in this call (the issue gate runs it in short steps).
+        var dc = args.OptBool("double_counting", true) ? DoubleCounting.Start(doc) : null;
+        dc?.Advance(0);
+        var doubles = dc?.Doubles ?? [];
+        var pairsCapped = dc?.Capped ?? false; var doubleTotal = dc?.Total ?? 0.0; var doubleSkippedInPlace = dc?.SkippedInPlace ?? 0;
+        var doubleByPair = dc?.ByPair ?? new Dictionary<string, double>();
         var folder = Checks.Folder(args);
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, $"{doc.Title} - BOQ check {DateTime.Now:yyyy-MM-dd HHmm}.csv");
@@ -409,9 +371,7 @@ public sealed class BoqCheckTool : IRevitTool
             foreach (var d in doubles) sb.AppendLine(string.Join(",", d.a, Measure.Csv(d.aType), d.b, Measure.Csv(d.bType), d.m3.ToString(CultureInfo.InvariantCulture)));
         }
         File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
-        found.AddRange(doubles.Select(d => new IssueGateMath.Finding(Name, "double_counting", d.a, $"{d.aType} / {d.bType}",
-            $"overlaps element {d.b} by {d.m3.ToString(CultureInfo.InvariantCulture)} m3 without being joined, so the overlap is counted twice")));
-        if (pairsCapped) found.Add(new(Name, "double_counting", 0, "overlap search", "stopped at 200,000 pairs; the rest of the model was not checked for double counting"));
+        if (dc is not null) found.AddRange(dc.Findings(Name));
         Found = found;
         return ToolResult.Ok(new
         {
@@ -896,5 +856,97 @@ public sealed class SpecCheckTool : IRevitTool
             file, notesSearched = notes.Count, saved = args.OptString("save_as"),
             discrepancies = results.Where(x => x.status == "NOT MET").Take(60).Select(x => new { x.id, x.source, x.text, x.evidence }),
         });
+    }
+}
+
+/// <summary>
+/// boq_check's double counting: concrete elements (framing, columns, floors, walls, foundations) that overlap without
+/// being joined, so the overlap is counted twice. It can go in short steps (<see cref="Advance"/> with a budget), each
+/// its own Revit API call, so a big model's search never holds Revit for minutes (30 Dec 2026: the issue check held Revit
+/// 4.5 minutes at a time on a berths model, mostly here); boq_check itself runs it to the end at once.
+/// </summary>
+internal sealed class DoubleCounting
+{
+    public const int MaxPairs = 200000;
+
+    private readonly Document _doc;
+    private readonly List<Element> _concrete;
+    private readonly BoxIndex<Element> _index = new(10);
+    private readonly Dictionary<long, Solid?> _solids = new();
+    private int _next, _pairs;
+
+    public readonly List<(long a, string aType, long b, string bType, double m3)> Doubles = [];
+    public readonly Dictionary<string, double> ByPair = new();
+    public double Total;
+    public bool Capped;
+    public int SkippedInPlace;
+
+    /// <summary>Concrete elements to look from, and how many have been looked from.</summary>
+    public int Count => _concrete.Count;
+    public int Reached => _next;
+    public bool Done => Capped || _next >= _concrete.Count;
+
+    private DoubleCounting(Document doc, List<Element> concrete) { _doc = doc; _concrete = concrete; }
+
+    /// <summary>Collects the concrete (cheap: no geometry yet). On Revit's thread.</summary>
+    public static DoubleCounting Start(Document doc)
+    {
+        var cats = new[] { BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Floors, BuiltInCategory.OST_Walls, BuiltInCategory.OST_StructuralFoundation };
+        var concrete = cats.SelectMany(c => new FilteredElementCollector(doc).OfCategory(c).WhereElementIsNotElementType())
+            .Where(e => e.get_BoundingBox(null) != null && Measure.MaterialName(doc, e).IndexOf("concrete", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        var skipped = concrete.Count(InPlace.Is);
+        var dc = new DoubleCounting(doc, concrete.Where(e => !InPlace.Is(e)).ToList()) { SkippedInPlace = skipped };
+        foreach (var e in concrete) { var b = e.get_BoundingBox(null); dc._index.Add(e, b.Min, b.Max); }
+        return dc;
+    }
+
+    private Solid? SolidOf(Element e)
+    {
+        if (_solids.TryGetValue(e.Id.Value, out var s)) return s;
+        var all = e.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine })?.SelectMany(g => g is GeometryInstance gi ? gi.GetInstanceGeometry().Cast<GeometryObject>() : [g]).OfType<Solid>().Where(x => x.Volume > 1e-9).ToList() ?? [];
+        Solid? u = null;
+        foreach (var x in all) { try { u = u is null ? x : BooleanOperationsUtils.ExecuteBooleanOperation(u, x, BooleanOperationsType.Union); } catch (Autodesk.Revit.Exceptions.InvalidOperationException) { } }
+        return _solids[e.Id.Value] = u;
+    }
+
+    /// <summary>
+    /// Looks on from where it stopped, for about <paramref name="budgetMs"/> (0: to the end). True when done. On Revit's
+    /// thread. Elements deleted between steps are skipped; a stop request (cancel_job) ends it between elements.
+    /// </summary>
+    public bool Advance(int budgetMs)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!Done)
+        {
+            var a = _concrete[_next++];
+            if (_next % 200 == 0) CancelPoint.ThrowIfRequested("No report was written.");
+            if (!a.IsValidObject || a.get_BoundingBox(null) is not { } ab) continue;
+            foreach (var b in _index.Overlapping(ab.Min, ab.Max, -0.01))
+            {
+                if (!b.IsValidObject || b.Id.Value <= a.Id.Value || JoinGeometryUtils.AreElementsJoined(_doc, a, b)) continue;
+                if (++_pairs > MaxPairs) { Capped = true; return true; }
+                if (SolidOf(a) is not { } sa || SolidOf(b) is not { } sb) continue;
+                double v;
+                try { v = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Intersect)?.Volume ?? 0; }
+                catch (Autodesk.Revit.Exceptions.InvalidOperationException) { continue; }
+                var m3 = v * Math.Pow(0.3048, 3);
+                if (m3 < 0.001) continue;
+                Total += m3;
+                var key = $"{a.Category?.Name} / {b.Category?.Name}";
+                ByPair[key] = (ByPair.TryGetValue(key, out var acc) ? acc : 0) + m3;
+                if (Doubles.Count < 200) Doubles.Add((a.Id.Value, Measure.TypeName(a), b.Id.Value, Measure.TypeName(b), Math.Round(m3, 3)));
+            }
+            if (budgetMs > 0 && clock.ElapsedMilliseconds >= budgetMs) break;
+        }
+        return Done;
+    }
+
+    /// <summary>What was found, as the issue gate's findings of <paramref name="tool"/>.</summary>
+    public List<IssueGateMath.Finding> Findings(string tool)
+    {
+        var found = Doubles.Select(d => new IssueGateMath.Finding(tool, "double_counting", d.a, $"{d.aType} / {d.bType}",
+            $"overlaps element {d.b} by {d.m3.ToString(CultureInfo.InvariantCulture)} m3 without being joined, so the overlap is counted twice")).ToList();
+        if (Capped) found.Add(new(tool, "double_counting", 0, "overlap search", "stopped at 200,000 pairs; the rest of the model was not checked for double counting"));
+        return found;
     }
 }

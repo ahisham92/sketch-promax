@@ -154,7 +154,7 @@ internal static class PromptBriefs
     }
 
     /// <summary>
-    /// True when the message answers the chat's own open questions (bug 160): it goes to the chat as typed, with no plan card
+    /// True when the message answers the chat's own open questions (bug 163): it goes to the chat as typed, with no plan card
     /// to press first. On 30 Dec the user answered "which file is the WE CAD?" and the work then waited on a new card.
     /// Questions asked within <paramref name="within"/> count; a long message is new work and is briefed as usual.
     /// </summary>
