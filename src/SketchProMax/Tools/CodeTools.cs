@@ -384,7 +384,7 @@ public sealed class RunRevitQueryCodeTool : RevitCodeToolBase
         // A parallel job's read stops sooner while the user is around: a read that runs out of time keeps nothing, and on
         // 30 Dec 2026 ten job reads held a busy model 90 s each for nothing (bug 190). With nobody at Revit for 5 minutes
         // it keeps the full time, so a read that needs 45-80 s (three that day) still gets its answer in one go.
-        var cap = Bridge.Jobs.Running is { Owner: not null } && Revit.GiveWay.UsedWithin(JobReadAround) ? JobReadCapSeconds : CapSeconds;
+        var cap = ReadCap();
         var result = Counted(app, RunScript(app, code, a.String("description"), false, new Dictionary<string, object?>(), a.OptBool("own_transactions"),
             cap), a);
         if (key is not null && !result.IsError && result.PngImage is null && KeyNow() is { } after) Reuse.Keep(key, after, result.Text, DateTime.UtcNow);
@@ -392,6 +392,14 @@ public sealed class RunRevitQueryCodeTool : RevitCodeToolBase
     }
 
     internal static readonly ReadReuseMath Reuse = new();
+
+    /// <summary>
+    /// The time cap of one read: <see cref="JobReadCapSeconds"/> for a parallel job's while the user used Revit in the last
+    /// <see cref="JobReadAround"/>, else <see cref="RevitCodeToolBase.CapSeconds"/>. Saved tools that only read take it too:
+    /// on 30 Dec 2026 a saved check ran its full 90 s for nothing while a job's typed reads stopped at 40 (bug 200).
+    /// </summary>
+    internal static int ReadCap() => Revit.GiveWayMath.ReadCap(Bridge.Jobs.Running is { Owner: not null }, Revit.GiveWay.UsedWithin(JobReadAround),
+        JobReadCapSeconds, CapSeconds);
 
     /// <summary>The longest one read of a parallel job may hold Revit (the main chat's keeps <see cref="RevitCodeToolBase.CapSeconds"/>).</summary>
     internal const int JobReadCapSeconds = 40;

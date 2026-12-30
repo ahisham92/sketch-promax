@@ -39,6 +39,9 @@ internal static class GiveWayMath
     public static bool UsedWithin(bool? revitInFront, TimeSpan sinceInput, TimeSpan span) =>
         revitInFront == true && sinceInput >= TimeSpan.Zero && sinceInput < span;
 
+    /// <summary>The time cap of one read: <paramref name="jobCap"/> for a parallel job's while the user used Revit lately, else <paramref name="cap"/>.</summary>
+    public static int ReadCap(bool job, bool usedLately, int jobCap, int cap) => job && usedLately ? jobCap : cap;
+
     /// <summary>A heavy step that has waited <paramref name="waited"/> still waits for a quiet minute.</summary>
     public static bool HeavyWaits(bool on, bool usedLately, TimeSpan waited) => on && usedLately && waited < HeavyCeiling;
 

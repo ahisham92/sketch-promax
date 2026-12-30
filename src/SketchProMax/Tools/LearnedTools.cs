@@ -163,9 +163,10 @@ public sealed class LearnedTool : IRevitTool
         if (!LearnedTools.IsApproved(Code) && !Bridge.BridgeServer.Approve(this, args.Raw))
             return ToolResult.Error($"The user did not approve running the learned tool '{Name}'. Ask them how to proceed.");
         var values = args.Raw.ToDictionary(p => p.Key, p => LearnedTools.Plain(p.Value));
-        // The same time cap as run_revit_code, so a saved tool can't keep Revit frozen either.
+        // The same time cap as run_revit_code, so a saved tool can't keep Revit frozen either; one that only reads takes a
+        // job's shorter read cap like run_revit_query_code (bug 200).
         var result = RevitCodeToolBase.RunScript(app, Code, Name.Replace('_', ' '), ModifiesModel, values, OwnTransactions,
-            RevitCodeToolBase.CapSeconds);
+            ModifiesModel ? RevitCodeToolBase.CapSeconds : RunRevitQueryCodeTool.ReadCap());
         if (!result.IsError) CountUse();
         else result = result with
         {
