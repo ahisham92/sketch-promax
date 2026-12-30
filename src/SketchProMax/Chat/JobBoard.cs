@@ -148,6 +148,8 @@ internal sealed class ChatJob
     public int GoalCheck { get; set; }
     /// <summary>How many times an Autopilot run started it again by itself after it ended with a problem (Autopilot.RetryMessage).</summary>
     public int AutoRetries { get; set; }
+    /// <summary>How many times its conversation grew past what one request can hold and it was handed over for that (bug 181).</summary>
+    public int TooLongHandovers { get; set; }
     /// <summary>How many times it was started again by itself after the network blocked it (bug 137; ChatPane.NetRetries).</summary>
     public int NetRetries { get; set; }
     /// <summary>
