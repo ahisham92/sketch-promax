@@ -290,6 +290,68 @@ internal static class IssueGateMath
 
 /// <summary>What the gate keeps per model (JSON in %APPDATA%\SketchProMax\issue-gate): acceptances, the inputs of the
 /// checks that need a file, and a line per issue.</summary>
+/// <summary>
+/// What one check of the issue gate found, kept for the next run while the model hasn't changed (bug 160): several chat
+/// jobs each ran issue_check on their own sheets, and each ran the same whole-model checks again (4.5 minutes each on a
+/// berths model). The findings of a check don't depend on the sheets asked for (they are mapped to the sheets after), so
+/// a run on the same model, unchanged since (Revit/ChangeTracker.Version: any transaction, undo, sync or
+/// link reload changes it), with the same inputs (the spec checklist and BOQ files and their last write times), reuses
+/// them. No Revit here, so the tests run it.
+/// </summary>
+internal sealed class IssueGateReuse
+{
+    /// <summary>A check's result: its findings, the outcome line, its notes and when it ran.</summary>
+    public sealed record Kept(string Key, List<IssueGateMath.Finding> Findings, string Outcome, List<string> Notes, DateTime At);
+
+    /// <summary>Kept results are dropped after this, even with no change seen (a change missed must not live for ever).</summary>
+    public static readonly TimeSpan KeepFor = TimeSpan.FromHours(2);
+
+    private readonly Dictionary<string, Kept> _kept = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The key a check's result is kept under, or null when it can't be kept (changes are not watched, so a later
+    /// change wouldn't be seen). Inputs: each file the check reads, with its last write time.
+    /// </summary>
+    public static string? Key(string modelKey, long? version, string tool, IEnumerable<(string? File, DateTime? Written)> inputs)
+    {
+        if (version is not { } v || string.IsNullOrEmpty(modelKey)) return null;
+        var sb = new StringBuilder().Append(modelKey).Append('|').Append(v.ToString(CultureInfo.InvariantCulture)).Append('|').Append(tool);
+        foreach (var (file, written) in inputs)
+            sb.Append('|').Append((file ?? "").Trim().ToLowerInvariant()).Append('@').Append(written?.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture) ?? "-");
+        return sb.ToString();
+    }
+
+    private static string Slot(string modelKey, string tool) => modelKey + "|" + tool;
+
+    /// <summary>The kept result for this key, or null (none, another key: the model or an input changed, or too old).</summary>
+    public Kept? Find(string modelKey, string tool, string? key, DateTime now)
+    {
+        if (key is null) return null;
+        lock (_kept)
+        {
+            if (!_kept.TryGetValue(Slot(modelKey, tool), out var kept)) return null;
+            if (kept.Key != key || now - kept.At > KeepFor || now < kept.At) { _kept.Remove(Slot(modelKey, tool)); return null; }
+            return kept;
+        }
+    }
+
+    /// <summary>
+    /// Keeps a check's result, unless the model changed while it ran (<paramref name="keyAfter"/>, read when it ended,
+    /// differs): then what it found may already be out of date. One result per model and check.
+    /// </summary>
+    public bool Keep(string modelKey, string tool, string? keyBefore, string? keyAfter, Kept kept)
+    {
+        lock (_kept)
+        {
+            if (keyBefore is null || keyBefore != keyAfter) { _kept.Remove(Slot(modelKey, tool)); return false; }
+            _kept[Slot(modelKey, tool)] = kept with { Key = keyBefore };
+            return true;
+        }
+    }
+
+    public void Clear() { lock (_kept) _kept.Clear(); }
+}
+
 internal sealed class IssueGateStore
 {
     public List<IssueGateMath.Accepted> Accepted { get; set; } = [];

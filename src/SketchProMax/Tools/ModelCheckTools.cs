@@ -297,9 +297,13 @@ public sealed class CheckModelTool : IRevitTool
     }
 
     /// <summary>This run's exceptions: the ones saved with this model plus the ones given; saved back when asked. Returns the saved file when there is one.</summary>
+    /// <summary>Where this model's saved exceptions are kept (the issue gate's kept results depend on it too).</summary>
+    internal static string ExceptionsFile(Document doc) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SketchProMax", "check-exceptions", $"{Checks.ModelKey(doc)}.json");
+
     private static (List<string> list, string? file) Exceptions(Document doc, ToolArgs args)
     {
-        var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SketchProMax", "check-exceptions", $"{Checks.ModelKey(doc)}.json");
+        var file = ExceptionsFile(doc);
         var saved = new List<string>();
         if (!args.OptBool("clear_exceptions"))
             try { if (File.Exists(file)) saved = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(file)) ?? []; }

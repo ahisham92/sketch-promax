@@ -143,6 +143,13 @@ internal static class FreezeCause
 
     // ---- Words for the Rescue window ------------------------------------------------------------------------------
 
+    /// <summary>
+    /// What the freeze log says Revit was busy with when a Sketch ProMax call held it: that call first, Revit's last
+    /// journal command only as context (it is what was open, not what froze Revit).
+    /// </summary>
+    public static string OursInstead(string journal, string ours) =>
+        $"Sketch ProMax's {ours}" + (string.IsNullOrWhiteSpace(journal) ? "" : $" (Revit's last command: {journal})");
+
     /// <summary>"6 min", "45 s", "1 h 12 min".</summary>
     public static string Duration(TimeSpan t) =>
         t.TotalSeconds < 60 ? $"{Math.Max(0, (int)t.TotalSeconds)} s"
