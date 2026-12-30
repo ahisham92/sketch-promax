@@ -100,6 +100,7 @@
     <Compile Include="../../src/SketchProMax/Revit/RevitBlock.cs" Link="RevitBlock.cs" />
     <Compile Include="../../src/SketchProMax/Revit/RunningCall.cs" Link="RunningCall.cs" />
     <Compile Include="../../src/SketchProMax/Revit/CrashedCode.cs" Link="CrashedCode.cs" />
+    <Compile Include="../../src/SketchProMax/Revit/CrashSignsMath.cs" Link="CrashSignsMath.cs" />
     <Compile Include="../../src/SketchProMax/Revit/ViewGuard.cs" Link="ViewGuard.cs" />
     <Compile Include="../../src/SketchProMax/Revit/FreezeCause.cs" Link="FreezeCause.cs" />
     <Compile Include="../../src/SketchProMax/Chat/MemoryNotes.cs" Link="MemoryNotes.cs" />

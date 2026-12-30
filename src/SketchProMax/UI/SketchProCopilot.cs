@@ -73,8 +73,8 @@ internal static class SketchProCopilot
     /// Waits up to <paramref name="wait"/> for SketchPro's chat (a window or pane of this process named SketchPro…), clicks
     /// into its message box and presses Ctrl+V. Call off Revit's UI thread. True when pasted.
     /// While waiting it only looks inside windows titled SketchPro… or …Copilot (cheap). A UI Automation search of all of
-    /// Revit's windows makes Revit's UI thread answer for every ribbon button and pane item, which held Revit for seconds
-    /// per search; it runs at most once, as the last try.
+    /// Revit's windows made Revit's UI thread answer for every ribbon button and pane item, held Revit for seconds per
+    /// search, and reached Revit's built-in browser, so it is not done at all.
     /// </summary>
     public static bool Paste(IntPtr revit, TimeSpan wait)
     {
@@ -84,7 +84,9 @@ internal static class SketchProCopilot
             if (TryPaste(() => MessageBox(Titled(revit)))) return true;
             Thread.Sleep(400);
         }
-        return TryPaste(() => MessageBox(Everything(revit)));
+        // No last search of all of Revit's windows: it reached Revit's built-in browser (Home, sign-in), whose accessibility
+        // code is where Revit crashed twice on 30 Dec 2026 (bug 175). Not found: the question stays on the clipboard.
+        return false;
     }
 
     private static bool TryPaste(Func<AutomationElement?> find)
@@ -124,18 +126,6 @@ internal static class SketchProCopilot
             try { roots.Add(AutomationElement.FromHandle(hwnd)); }
             catch (Exception ex) when (ex is ElementNotAvailableException or ArgumentException or COMException) { }
         }
-        return roots;
-    }
-
-    /// <summary>All of Revit's windows (the slow search).</summary>
-    private static List<AutomationElement> Everything(IntPtr revit)
-    {
-        var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
-        var roots = new List<AutomationElement>();
-        if (revit != IntPtr.Zero) roots.Add(AutomationElement.FromHandle(revit));
-        // A floating pane is its own top-level window.
-        foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid)))
-            if (!roots.Contains(top)) roots.Add(top);
         return roots;
     }
 
