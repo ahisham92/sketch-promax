@@ -647,6 +647,15 @@ public sealed class BridgeServer
         // what holds Revit (19 Nov 2026: Revit took nothing for 32 minutes and two jobs were stopped and split).
         if (why is not null && jobKey is not null && !ct.IsCancellationRequested && !pickedUp.IsCompleted)
             why = await WaitWhileHeldAsync(pickedUp, tool, job.Id, why, jobKey, ct).ConfigureAwait(false);
+        // The chat's own call: a busy Revit, or anything while nobody is there, is waited for and the call carries on when
+        // Revit takes it, instead of a card waiting for a click (bug 198).
+        else if (why is not null && fromChat && !ct.IsCancellationRequested && !pickedUp.IsCompleted
+                 && RevitBlock.WaitQuietly(_dispatcher.Blocker().Kind, Chat.Away.On || Chat.Autopilot.Unattended || Revit.SwitchGate.SinceInput() >= Chat.Away.NoInputFor))
+        {
+            ActivityLog.Note("busy_waited_itself", $"{tool.Name} (job {job.Id}): Revit busy ({_dispatcher.Blocker().Kind}); the chat waits for it by itself, no card");
+            why = await WaitWhileHeldAsync(pickedUp, tool, job.Id, why, null, ct).ConfigureAwait(false);
+            if (why is null) ActivityLog.Note("busy_waited", $"{tool.Name} (job {job.Id}): Revit took it, the chat carried on");
+        }
         // A read changes nothing, so before asking the user it is tried again quietly (it stays queued and Revit is asked
         // again), unless a dialog or a hung Revit says waiting can't help.
         for (var retry = 0; why is not null && !tool.ModifiesModel && retry < ReadRetries && !ct.IsCancellationRequested
@@ -679,12 +688,12 @@ public sealed class BridgeServer
     /// moment Revit is free; meanwhile the job shows <see cref="Chat.JobBoard.Blocked"/> and the chat says once what holds
     /// Revit and how to free it. Null when the call was picked up, else why it never was (nothing ran).
     /// </summary>
-    private async Task<string?> WaitWhileHeldAsync(Task pickedUp, IRevitTool tool, int id, string why, string jobKey, CancellationToken ct)
+    private async Task<string?> WaitWhileHeldAsync(Task pickedUp, IRevitTool tool, int id, string why, string? jobKey, CancellationToken ct)
     {
         var state = await _dispatcher.BlockerAsync().ConfigureAwait(false);
         var busy = "";
         try { busy = Revit.FreezeWatch.Cause().What; } catch (Exception) { /* the journal can't be read: no name */ }
-        Chat.ChatJobs.SetActivity(jobKey, Chat.JobBoard.Blocked);
+        if (jobKey is not null) Chat.ChatJobs.SetActivity(jobKey, Chat.JobBoard.Blocked);
         var line = RevitBlock.HeldLine(state, busy);
         ActivityLog.Note("revit_held", $"{tool.Name} (job {id}) waits for Revit: {state.Kind}, last command {busy}");
         Chat.ChatPane.RevitHeld(line);
@@ -724,10 +733,10 @@ public sealed class BridgeServer
         catch (OperationCanceledException) { }
         if (pickedUp.IsCompleted)
         {
-            Chat.ChatJobs.SetActivity(jobKey, tool.ModifiesModel ? Chat.JobBoard.Applying : Chat.JobBoard.Reading);
+            if (jobKey is not null) Chat.ChatJobs.SetActivity(jobKey, tool.ModifiesModel ? Chat.JobBoard.Applying : Chat.JobBoard.Reading);
             return null;
         }
-        Chat.ChatJobs.SetActivity(jobKey, "");
+        if (jobKey is not null) Chat.ChatJobs.SetActivity(jobKey, "");
         return $"Revit took no work for {(int)TurnWait.TotalMinutes} minutes ({why}) Nothing was run. Tell the user in one sentence what " +
                "holds Revit (" + line + "); don't start other Revit work meanwhile.";
     }
