@@ -43,7 +43,7 @@ public abstract class RevitCodeToolBase : IRevitTool
         "Big models (tens of thousands of elements): never collect a whole class or category unfiltered (all CurveElements includes every " +
         "sketch line and can freeze Revit for minutes); filter by category AND view, level or BoundingBoxIntersectsFilter/" +
         "ElementIntersectsElementFilter, and use quick filters before slow ones. Revit is frozen for the user while the code runs, so " +
-        $"keep each call short: a call still running after {CapSeconds} s (a job's read: 40 s) is stopped at its next loop step; a change keeps what it finished " +
+        $"keep each call short: a call still running after {CapSeconds} s (a job's read while the user is at Revit: 40 s) is stopped at its next loop step; a change keeps what it finished " +
         "up to there (log.AppendLine each item as it is done, so you know what is left) and a query is rolled back; the same code is not run " +
         "again unchanged after that. Tags in a big parent plan: create each through the dependent (part) view whose crop shows the element " +
         "(tags made in a whole-quay parent took 30-150 s each, through its part view about 6 s, same drawing). Do big work in batches (for example 50 to 200 elements per call), one call after another, each one quick. log.AppendLine " +
@@ -59,8 +59,8 @@ public abstract class RevitCodeToolBase : IRevitTool
 
     internal static string CapText(int seconds) =>
         $"Stopped after {seconds} s so Revit doesn't stay frozen: while one call runs the user can't work in Revit. Nothing it did was " +
-        "kept. Do the work in smaller steps: fewer elements per call (for example 50 to 200), one call after another, each finishing well " +
-        "under a minute, and keep any whole-model collection filtered.";
+        "kept. Do the work in smaller steps: one berth, one sheet or one Part view per call, or fewer elements per call (for example 50 to 200), " +
+        "one call after another, each finishing well under half a minute, and keep any whole-model collection filtered.";
 
     public virtual ToolResult Execute(UIApplication app, ToolArgs args)
     {
@@ -375,9 +375,10 @@ public sealed class RunRevitQueryCodeTool : RevitCodeToolBase
             ? ReadReuseMath.Key(doc.PathName + "|" + doc.Title, v, code) : null;
         var key = KeyNow();
         if (key is not null && Reuse.Find(key, DateTime.UtcNow) is { } kept) return new ToolResult(ReadReuseMath.Note + kept);
-        // A parallel job's read stops sooner: a read that runs out of time keeps nothing, and on 30 Dec 2026 ten job reads
-        // held a busy model 90 s each for nothing (bug 190). Reads that took 40-80 s and worked are done in two parts instead.
-        var cap = Bridge.Jobs.Running is { Owner: not null } ? JobReadCapSeconds : CapSeconds;
+        // A parallel job's read stops sooner while the user is around: a read that runs out of time keeps nothing, and on
+        // 30 Dec 2026 ten job reads held a busy model 90 s each for nothing (bug 190). With nobody at Revit for 5 minutes
+        // it keeps the full time, so a read that needs 45-80 s (three that day) still gets its answer in one go.
+        var cap = Bridge.Jobs.Running is { Owner: not null } && Revit.GiveWay.UsedWithin(JobReadAround) ? JobReadCapSeconds : CapSeconds;
         var result = Counted(app, RunScript(app, code, a.String("description"), false, new Dictionary<string, object?>(), a.OptBool("own_transactions"),
             cap), a);
         if (key is not null && !result.IsError && result.PngImage is null && KeyNow() is { } after) Reuse.Keep(key, after, result.Text, DateTime.UtcNow);
@@ -388,6 +389,9 @@ public sealed class RunRevitQueryCodeTool : RevitCodeToolBase
 
     /// <summary>The longest one read of a parallel job may hold Revit (the main chat's keeps <see cref="RevitCodeToolBase.CapSeconds"/>).</summary>
     internal const int JobReadCapSeconds = 40;
+
+    /// <summary>The user used Revit this recently: a job's read gets <see cref="JobReadCapSeconds"/>.</summary>
+    internal static readonly TimeSpan JobReadAround = TimeSpan.FromMinutes(5);
 }
 
 public sealed class RunRevitCodeTool : RevitCodeToolBase
