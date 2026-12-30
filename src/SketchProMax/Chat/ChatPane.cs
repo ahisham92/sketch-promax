@@ -148,6 +148,7 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         pane.StopBackground("Revit closed while this chat worked in the background, so it stopped here. Send your message again to carry on.",
             "Revit closed, so this job stopped. Send it a message to carry on.", now: true);
         pane.Save();
+        pane.ReleaseLeases();
         pane._engine?.KillNow();
         pane._engine = null;
     }
@@ -858,6 +859,7 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         _render.Tick += (_, _) => RenderDirty();
         _poll.Tick += (_, _) => Check(quiet: true);
         _idle.Tick += (_, _) => IdleCheck();
+        _idle.Tick += (_, _) => RenewLeases(); // this window still holds its chats (bug 166)
         _idle.Tick += (_, _) => ShowUsage(); // a limit's reset time passing
         _idle.Tick += (_, _) => StallCheckAll(); // an answer stuck mid-stream, in any chat
         _saveSoon.Tick += (_, _) =>

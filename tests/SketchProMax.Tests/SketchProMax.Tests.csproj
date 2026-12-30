@@ -74,6 +74,7 @@
     <Compile Include="../../src/SketchProMax/Bridge/PdfPartReader.cs" Link="PdfPartReader.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ToolsNote.cs" Link="ToolsNote.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ChatStore.cs" Link="ChatStore.cs" />
+    <Compile Include="../../src/SketchProMax/Chat/ChatLease.cs" Link="ChatLease.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ChatRecall.cs" Link="ChatRecall.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ModelNote.cs" Link="ModelNote.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ChatHandover.cs" Link="ChatHandover.cs" />

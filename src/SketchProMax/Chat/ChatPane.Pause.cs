@@ -151,6 +151,7 @@ internal sealed partial class ChatPane
             In(s, () =>
             {
                 if (_board is not { } board) return;
+                if (!HoldsChat()) return; // another Revit window runs this chat's jobs (bug 166)
                 // By itself (the update is in, or waited too long): only the jobs paused for the update; Continue: all.
                 foreach (var job in board.PausedJobs(forUpdateOnly: !byUser))
                 {
