@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace SketchProMax.Chat;
 
 /// <summary>
-/// A long chat job goes on in a fresh, short conversation (bug 173). On 30 Dec 2026 one job took 206 steps, and by the
+/// A long chat job goes on in a fresh, short conversation (bug 174). On 30 Dec 2026 one job took 206 steps, and by the
 /// end each step re-read a conversation of about 295,000 tokens; another averaged about 400,000 tokens a step. So every
 /// step took 15 to 20 seconds even when Revit did nothing. After <see cref="DefaultSteps"/> steps (Settings > Chat), at
 /// the end of a step with no call of the job's still running, the job's conversation is replaced by one message built

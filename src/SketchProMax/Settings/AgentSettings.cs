@@ -77,7 +77,7 @@ public sealed class AgentSettings
     public int ChatJobBudget { get; set; } = 15;
 
     /// <summary>
-    /// After this many steps a job carries on in a fresh, short conversation (Chat.JobHandover, bug 173): each step
+    /// After this many steps a job carries on in a fresh, short conversation (Chat.JobHandover, bug 174): each step
     /// then re-reads far less. 0: never.
     /// </summary>
     public int ChatJobHandoverSteps { get; set; } = Chat.JobHandover.DefaultSteps;

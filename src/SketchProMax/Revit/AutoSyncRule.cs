@@ -117,6 +117,30 @@ internal sealed class AutoSyncRule
         }
     }
 
+    /// <summary>Unsynced changes past which a big step synchronizes first even inside the gap (bug 173).</summary>
+    public const int LotUnsaved = 100;
+
+    /// <summary>Joins (or other steps) in one call from which it counts as a big batch: the work so far is kept first.</summary>
+    public const int BigBatch = 40;
+
+    public enum BeforeBig { Nothing, Save, Sync }
+
+    /// <summary>
+    /// Before a big batch on <paramref name="model"/> (bug 173: on 2026-12-30 a port model closed by itself six minutes
+    /// after its last sync, and the 51 floors and 80 joins made since were lost): synchronize when the gap since the last
+    /// sync has passed or a lot is unsaved (<see cref="LotUnsaved"/>), else save the local copy; nothing when the rule is
+    /// off or skipped, the model is not a local copy of a central model, or nothing changed since the last sync.
+    /// </summary>
+    public BeforeBig BeforeBigStep(string model, int task, DateTime now)
+    {
+        lock (_gate)
+        {
+            if (!_on || SkippedLocked(task, now)) return BeforeBig.Nothing;
+            if (!_models.TryGetValue(model, out var m) || !m.Shared || m.Count == 0) return BeforeBig.Nothing;
+            return m.Count >= LotUnsaved || WaitLocked(model, now) <= TimeSpan.Zero ? BeforeBig.Sync : BeforeBig.Save;
+        }
+    }
+
     /// <summary>How long until the gap since the model's last sync has passed (zero or less: it has).</summary>
     public TimeSpan Wait(string model, DateTime now)
     {

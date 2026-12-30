@@ -521,7 +521,7 @@ internal sealed partial class ChatPane
         string? session = null;
         if (resume is null && handover)
         {
-            // A handover (bug 173): its message already has the task, rules, files and hints, word for word.
+            // A handover (bug 174): its message already has the task, rules, files and hints, word for word.
             session = Guid.NewGuid().ToString();
             JobSessions.Set(folder, job.Key, session);
             job.SessionSteps = 0;
@@ -632,7 +632,7 @@ internal sealed partial class ChatPane
                     run.PlanInputs.Remove(result.ToolUseId);
                     if (!result.IsError && board.UpdatePlan(run.Job, step.Name, planInput, result.Text)) ShowSwitcher();
                 }
-                // A long conversation is handed over to a fresh one at the end of a step (bug 173).
+                // A long conversation is handed over to a fresh one at the end of a step (bug 174).
                 run.Job.SessionSteps++;
                 JobHandover.Track(run.RevitJobs, step.Name, result.Text);
                 if (run.Answers.Count >= 40) run.Answers.Clear(); // only the latest steps' answers are needed
@@ -777,7 +777,7 @@ internal sealed partial class ChatPane
         run.Steps.Values.All(s => s.State != "running") && run.RevitJobs.Count == 0 && !JobPause.Calling(run.Job.Key);
 
     /// <summary>
-    /// The job carries on in a fresh conversation (bug 173): its process ends at the end of a step, and a new one starts
+    /// The job carries on in a fresh conversation (bug 174): its process ends at the end of a step, and a new one starts
     /// with everything that matters from the old conversation (JobHandover.Build). The transcript is read off Revit's
     /// thread. When it can't be read, the job simply carries on where it is.
     /// </summary>

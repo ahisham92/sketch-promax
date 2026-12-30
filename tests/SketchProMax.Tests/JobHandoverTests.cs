@@ -1,7 +1,7 @@
 using System.Text.Json;
 using SketchProMax.Chat;
 
-/// <summary>A long job carries on in a fresh conversation with everything that matters (JobHandover, bug 173). No Revit here.</summary>
+/// <summary>A long job carries on in a fresh conversation with everything that matters (JobHandover, bug 174). No Revit here.</summary>
 internal static class JobHandoverTests
 {
     private static string User(string text) => JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content = text } });

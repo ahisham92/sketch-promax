@@ -29,7 +29,11 @@ internal static class RunningCallTests
             var outer = File.Exists(mine) ? File.ReadAllText(mine) : "";
             check("running call: when it ends, the call around it is the running one again", outer.Contains("run_field_test") && !outer.Contains("purge_unused"), outer);
             RunningCall.End();
-            check("running call: nothing running leaves no file", !File.Exists(mine), "");
+            var lastLeft = File.Exists(mine) ? JsonSerializer.Deserialize<RunningCall.Entry>(File.ReadAllText(mine)) : null;
+            check("running call: nothing running keeps only the last call, marked ended (bug 173)",
+                lastLeft is { Tool: "run_field_test", Ended.Length: > 0 }, lastLeft?.Tool ?? "no file");
+            RunningCall.Clear();
+            check("running call: the core stopping leaves no file", !File.Exists(mine), "");
 
             // A crashed Revit (pid 999999, not running) left its call behind; a running one (pid 424242) keeps its own.
             RunningCall.Begin("the chat", "run_revit_query_code", "Model A", args);
