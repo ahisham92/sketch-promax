@@ -469,10 +469,10 @@ internal sealed partial class ChatPane
         if (resume is null)
         {
             // A new session: it gets the chat's agreed rules with its task, the same rules its check judges by (bug 115).
-            if (job.ReviewOf == 0 && JobReview.RulesForJob(_conv.Recall) is { Length: > 0 } rules) message = message with { Text = message.Text + rules };
+            if (job.ReviewOf == 0 && JobReview.RulesForJob(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)) is { Length: > 0 } rules) message = message with { Text = message.Text + rules };
             // And the kept code that did its kind of work, so it starts from that rather than writing it again (bug 127).
             // A job like one done before (in any chat) replays its steps (bug 135).
-            if (SketchProMax.Tools.JobRecipes.HintFor(job.Title + " " + job.Task, job.Key) is { Length: > 0 } replay) message = message with { Text = message.Text + replay };
+            if (SketchProMax.Tools.JobRecipes.HintFor(job.Title, job.Task, job.Key, _conv.Key) is { Length: > 0 } replay) message = message with { Text = message.Text + replay };
             if (SketchProMax.Tools.WorkedCode.JobHintFor(job.Title + " " + job.Task, ReadyTools()) is { Length: > 0 } kept) message = message with { Text = message.Text + kept };
             session = Guid.NewGuid().ToString();
             JobSessions.Set(folder, job.Key, session);
@@ -739,7 +739,7 @@ internal sealed partial class ChatPane
         var now = DateTime.UtcNow;
         // A job done is remembered so a job like it later replays its steps (bug 135); a check's verdict marks it passed.
         if (job.State == JobBoard.Done && job.GoalCheck == 0)
-            SketchProMax.Tools.JobRecipes.Remember(job.Key, job.Title, job.Task, JobSessions.Get(JobsFolder(_conv), job.Key), job.PassedAt > DateTime.MinValue, now);
+            SketchProMax.Tools.JobRecipes.Remember(job.Key, job.Title, job.Task, JobSessions.Get(JobsFolder(_conv), job.Key), job.PassedAt > DateTime.MinValue, now, _conv.Key);
         if (job.State == JobBoard.Done) job.NetRetries = 0;
         // The network blocked it (an office web filter, a dropped connection; bug 137): the sign-in is fine, so it waits
         // a little and carries on by itself, a few times, instead of stopping for a sign-in that never expired.
@@ -805,7 +805,7 @@ internal sealed partial class ChatPane
         if (job.State is not (JobBoard.Done or JobBoard.Failed) && !job.OverBudget || job.Review == JobReview.Pending) return;
         // Finished: a second worker checks the work in the model first (Settings > Chat).
         if (job.State == JobBoard.Done && _board is { } board && JobReview.Wanted(AgentSettings.Load().ChatJobReview, Run is { Active: true }, job)
-            && board.StartReview(job.Number, now, AskedWords(job.Created), _conv.Recall) is { } check)
+            && board.StartReview(job.Number, now, AskedWords(job.Created), ChatRecall.Join(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id))) is { } check)
         {
             ChatJobs.Assign(check, ChatAuto.Everyday);
             ShowJobCards();

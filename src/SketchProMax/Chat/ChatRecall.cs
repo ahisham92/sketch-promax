@@ -169,6 +169,30 @@ internal static class ChatRecall
         return sb.ToString();
     }
 
+    private static readonly Dictionary<string, (DateTime At, string Text)> EarlierCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What a chat starts from besides its own memory (bug 156): the same model's earlier chats' summaries
+    /// (<see cref="PromptBlock"/>) and the jobs done on that model (JobRecipes.DoneOn). Read from disk at most every few
+    /// minutes per chat; "" when there is nothing or any trouble.
+    /// </summary>
+    public static string Earlier(string modelKey, string? currentId)
+    {
+        if (string.IsNullOrEmpty(modelKey)) return "";
+        var cacheKey = modelKey + "|" + currentId;
+        lock (EarlierCache)
+            if (EarlierCache.TryGetValue(cacheKey, out var had) && DateTime.UtcNow - had.At < TimeSpan.FromMinutes(5)) return had.Text;
+        var text = "";
+        try { text = Join(PromptBlock(ChatStore.ForModel(modelKey), modelKey, currentId), SketchProMax.Tools.JobRecipes.DoneOn(modelKey)); }
+        catch (Exception) { }
+        lock (EarlierCache) EarlierCache[cacheKey] = (DateTime.UtcNow, text);
+        return text;
+    }
+
+    /// <summary>The earlier chats' block and the done jobs' list as one block.</summary>
+    internal static string Join(string chats, string jobs) =>
+        string.Join("\n", new[] { chats.Trim(), jobs.Trim() }.Where(t => t.Length > 0));
+
     // ---- Searching every chat ------------------------------------------------------------------------------------------
 
     internal sealed record Hit(Conversation Chat, double Score, List<string> Lines);

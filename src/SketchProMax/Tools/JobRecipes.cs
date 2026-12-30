@@ -24,6 +24,8 @@ internal static class JobRecipes
         /// <summary>A teammate's check passed it (checks themselves and unchecked jobs: false).</summary>
         public bool Passed { get; set; }
         public DateTime Ended { get; set; }
+        /// <summary>The model the job worked on (its chat's model key, a path), "" when not known (bug 155).</summary>
+        public string Model { get; set; } = "";
         /// <summary>How many steps it has, once read (-1: not read yet).</summary>
         public int Steps { get; set; } = -1;
         /// <summary>From the owner's shared library (Sharing/Library): its steps are read from there.</summary>
@@ -33,9 +35,21 @@ internal static class JobRecipes
     /// <summary>One call of the job's that worked: the tool (bare name), what it said it did, and its whole input (JSON).</summary>
     public sealed record Step(string Tool, string What, string Input);
 
-    /// <summary>How alike a new job's words must be to a done one's (Dice: twice the shared words over both counts), and at least how many words shared.</summary>
-    public const double Alike = 0.45;
-    public const int MinShared = 5;
+    /// <summary>
+    /// How alike a new job must be to a done one (bug 155): the cosine of their words, each weighed by how rare it is among
+    /// the done jobs (IDF), the title's words twice and the task's first sentence's half, plus <see cref="SameModel"/> or
+    /// <see cref="SameProject"/>. From <see cref="Alike"/> the earlier job's steps are shown; from <see cref="Listed"/> it is
+    /// named among the earlier jobs like this one. Before, the words of the whole task were counted alike (Dice), so jobs of
+    /// another model with the same everyday words (berth, slab, level, view) won over the same model's job done in October.
+    /// </summary>
+    public const double Alike = 0.4;
+    public const double Listed = 0.25;
+    public const double SameModel = 0.1;
+    public const double SameProject = 0.05;
+    /// <summary>At least how many words a match shares with the new job.</summary>
+    public const int MinShared = 2;
+    /// <summary>Earlier jobs named in a hint.</summary>
+    public const int ListedJobs = 3;
 
     /// <summary>Steps shown in a hint; the rest are fetched by id like the others.</summary>
     public const int ShownSteps = 40;
@@ -111,23 +125,87 @@ internal static class JobRecipes
         return text.StartsWith("Not run yet", StringComparison.Ordinal) || text.StartsWith("The code did not compile", StringComparison.Ordinal);
     }
 
-    /// <summary>The done jobs that read like <paramref name="text"/>, best first (a passed one before an unchecked one of equal likeness).</summary>
-    public static List<(Recipe Recipe, double Score)> Best(IEnumerable<Recipe> recipes, string text, string? exceptKey, int max = 2)
+    /// <summary>A check of another job (its title starts "Check:"): not an earlier job to replay.</summary>
+    internal static bool IsCheck(Recipe r) => r.Title.StartsWith("Check:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A task's first sentence (what it is), without what follows (how, and the details).</summary>
+    internal static string FirstSentence(string task)
     {
-        var asked = WorkedCode.Words(text);
-        if (asked.Count < MinShared) return [];
-        var found = new List<(Recipe, double)>();
-        foreach (var r in recipes)
+        var t = task ?? "";
+        for (var i = 0; i < t.Length - 1; i++)
+            if (t[i] is '.' or '!' or '?' or '\n' && char.IsWhiteSpace(t[i + 1]) && i > 10) return t.Substring(0, i);
+        return t;
+    }
+
+    /// <summary>The words of a title and task, each weighed: title twice, the task's first sentence half, by <paramref name="idf"/>.</summary>
+    internal static Dictionary<string, double> Weights(string title, string task, Func<string, double> idf)
+    {
+        var v = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var w in WorkedCode.Words(FirstSentence(task))) v[w] = 0.5 * idf(w);
+        foreach (var w in WorkedCode.Words(title)) v[w] = (v.TryGetValue(w, out var had) ? had : 0) + 2 * idf(w);
+        return v;
+    }
+
+    private static double Cosine(Dictionary<string, double> a, Dictionary<string, double> b, out int shared)
+    {
+        double dot = 0, na = 0, nb = 0;
+        shared = 0;
+        foreach (var pair in a)
         {
-            if (r.Steps == 0 || string.Equals(r.Key, exceptKey, StringComparison.Ordinal)) continue;
-            var has = WorkedCode.Words(r.Title + " " + r.Task);
-            var shared = asked.Count(has.Contains);
-            if (shared < MinShared) continue;
-            var score = 2.0 * shared / (asked.Count + has.Count);
-            if (score < Alike) continue;
+            na += pair.Value * pair.Value;
+            if (b.TryGetValue(pair.Key, out var other)) { dot += pair.Value * other; shared++; }
+        }
+        foreach (var pair in b) nb += pair.Value * pair.Value;
+        return dot <= 0 ? 0 : dot / Math.Sqrt(na * nb);
+    }
+
+    /// <summary>A model's project: its file name without the extension and the "_detached", "_user" or "-copy" part after it.</summary>
+    internal static string Project(string model)
+    {
+        var name = Path.GetFileNameWithoutExtension((model ?? "").Replace('\\', '/').Split('/').LastOrDefault() ?? "").ToLowerInvariant();
+        var cut = name.IndexOfAny(['_', ' ']);
+        return cut > 0 ? name.Substring(0, cut) : name;
+    }
+
+    /// <summary>
+    /// The done jobs that read like the new job's <paramref name="title"/> and <paramref name="task"/>, best first (a passed one
+    /// before an unchecked one of equal likeness; one of the same model before one of another). Checks aren't candidates.
+    /// </summary>
+    public static List<(Recipe Recipe, double Score)> Best(IEnumerable<Recipe> recipes, string title, string task, string? exceptKey, int max = 2, string? model = null, double floor = Alike)
+    {
+        var pool = recipes.Where(r => r.Steps != 0 && !IsCheck(r) && !string.Equals(r.Key, exceptKey, StringComparison.Ordinal)).ToList();
+        if (pool.Count == 0) return [];
+        var docs = pool.Select(r => (r, Words: WorkedCode.Words(r.Title + " " + FirstSentence(r.Task)))).ToList();
+        var df = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var d in docs) foreach (var w in d.Words) df[w] = (df.TryGetValue(w, out var n) ? n : 0) + 1;
+        var count = docs.Count;
+        double Idf(string w) => Math.Log((count + 1.0) / ((df.TryGetValue(w, out var n) ? n : 0) + 1.0)) + 0.1;
+        var asked = Weights(title, task, Idf);
+        if (asked.Count == 0) return [];
+        var project = string.IsNullOrEmpty(model) ? "" : Project(model!);
+        var found = new List<(Recipe, double)>();
+        foreach (var (r, _) in docs)
+        {
+            var score = Cosine(asked, Weights(r.Title, r.Task, Idf), out var shared);
+            if (shared < MinShared || score <= 0) continue;
+            if (!string.IsNullOrEmpty(model) && r.Model.Length > 0)
+                score += string.Equals(r.Model, model, StringComparison.OrdinalIgnoreCase) ? SameModel : project.Length > 0 && Project(r.Model) == project ? SameProject : 0;
+            if (score < floor) continue;
             found.Add((r, score + (r.Passed ? 0.05 : 0)));
         }
         return found.OrderByDescending(f => f.Item2).ThenByDescending(f => f.Item1.Ended).Take(max).ToList();
+    }
+
+    /// <summary>The earlier jobs like this one, named (title, date, model) so the job reads what was decided there.</summary>
+    public static string Earlier(IEnumerable<Recipe> alike, string? model)
+    {
+        var list = alike.ToList();
+        if (list.Count == 0) return "";
+        var sb = new StringBuilder("\n\nEarlier jobs like this one (build on them; recall_chats finds what was asked and decided there):\n");
+        foreach (var r in list)
+            sb.Append($"- \"{OneLine(r.Title, 120)}\" ({r.Ended:yyyy-MM-dd}{(r.Passed ? ", passed its check" : "")}" +
+                      $"{(r.Model.Length == 0 ? "" : string.Equals(r.Model, model, StringComparison.OrdinalIgnoreCase) ? ", this model" : ", " + Path.GetFileNameWithoutExtension(r.Model))})\n");
+        return sb.ToString().TrimEnd('\n');
     }
 
     /// <summary>What a new job's task ends with: the earlier job and its steps, each fetched by id.</summary>
@@ -159,7 +237,7 @@ internal static class JobRecipes
     // ---- On this PC ------------------------------------------------------------------------------------------------
 
     /// <summary>Remembers a job that ended done (or its check's verdict). Never throws.</summary>
-    public static void Remember(string key, string title, string task, string? session, bool passed, DateTime ended)
+    public static void Remember(string key, string title, string task, string? session, bool passed, DateTime ended, string? model = null)
     {
         if (key.Length == 0 || string.IsNullOrEmpty(session)) return;
         try
@@ -178,28 +256,68 @@ internal static class JobRecipes
                 if (r.Session != session) r.Steps = -1; // a new session: read again
                 (r.Title, r.Task, r.Session, r.Ended) = (title, task, session!, ended);
                 r.Passed |= passed;
+                if (!string.IsNullOrEmpty(model)) r.Model = model!;
                 WriteIndex(index);
             }
         }
         catch (Exception) { /* remembering must not break a job */ }
     }
 
-    /// <summary>The hint for a new job's title and task, or "" (nothing alike, or any trouble).</summary>
-    public static string HintFor(string text, string? exceptKey)
+    /// <summary>The hint for a new job's title and task on <paramref name="model"/>, or "" (nothing alike, or any trouble).</summary>
+    public static string HintFor(string title, string task, string? exceptKey, string? model)
     {
         try
         {
             List<Recipe> index;
             lock (Gate) index = ReadIndex();
             var all = WithShared(index, ReadIndex(SharedFolder));
-            foreach (var (r, _) in Best(all, text, exceptKey, 3))
+            var alike = Best(all, title, task, exceptKey, ListedJobs + 2, model, Listed);
+            var sb = new StringBuilder();
+            Recipe? replayed = null;
+            foreach (var (r, score) in alike)
             {
+                if (score < Alike) break;
                 var steps = r.Shared ? ReadSteps(SharedFolder, r.Key) ?? [] : StepsOf(r, index);
-                if (steps.Count > 0) return Hint(r, steps);
+                if (steps.Count == 0) continue;
+                sb.Append(Hint(r, steps));
+                replayed = r;
+                break;
             }
+            sb.Append(Earlier(alike.Select(a => a.Recipe).Where(r => r != replayed).Take(ListedJobs), model));
+            return sb.ToString();
         }
         catch (Exception) { }
         return "";
+    }
+
+    /// <summary>Done jobs listed for a model, newest first.</summary>
+    public const int DoneListed = 15;
+
+    /// <summary>
+    /// The jobs done on <paramref name="model"/> (bug 156), newest first, as a block a new chat, brief or job starts from:
+    /// what was already done there, so "the same as we did for 7 to 14" builds on it instead of studying it again. "" none.
+    /// </summary>
+    public static string DoneOn(string model)
+    {
+        try
+        {
+            List<Recipe> index;
+            lock (Gate) index = ReadIndex();
+            return DoneOn(index, model);
+        }
+        catch (Exception) { return ""; }
+    }
+
+    internal static string DoneOn(IEnumerable<Recipe> index, string model)
+    {
+        if (string.IsNullOrEmpty(model)) return "";
+        var done = index.Where(r => !IsCheck(r) && string.Equals(r.Model, model, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(r => r.Ended).Take(DoneListed).ToList();
+        if (done.Count == 0) return "";
+        var sb = new StringBuilder("Jobs already done on this model (newest first; their steps replay with worked_code, and recall_chats finds what was asked and decided):\n");
+        foreach (var r in done)
+            sb.Append($"- \"{OneLine(r.Title, 100)}\" ({r.Ended:yyyy-MM-dd}{(r.Passed ? ", passed its check" : "")}): {OneLine(FirstSentence(r.Task), 160)}\n");
+        return sb.ToString().TrimEnd('\n');
     }
 
     /// <summary>A recipe's steps: kept ones, else read from its transcript once and kept.</summary>
@@ -292,6 +410,39 @@ internal static class JobRecipes
         return t.Length > max ? t.Substring(0, max) + "…" : t;
     }
 
+    private static string ModelsMark => Path.Combine(Folder, "models filled.txt");
+
+    /// <summary>
+    /// Once per PC (bug 155): done jobs remembered before recipes kept their model get it from the chat they were in, so a
+    /// new job finds the same model's earlier jobs first.
+    /// </summary>
+    internal static void FillModelsOnce()
+    {
+        if (File.Exists(ModelsMark)) return;
+        var modelOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var conv in Chat.ChatStore.All())
+            foreach (var job in conv.Jobs)
+                if (job.Key.Length > 0 && !string.IsNullOrEmpty(conv.Key)) modelOf[job.Key] = conv.Key;
+        var filled = 0;
+        lock (Gate)
+        {
+            if (TryReadIndex(Folder) is not { } index) return;
+            filled = FillModels(index, modelOf);
+            if (filled > 0) WriteIndex(index);
+        }
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(ModelsMark, $"{DateTime.UtcNow:s} gave {filled} done jobs their model");
+    }
+
+    /// <summary>Gives each recipe with no model the one <paramref name="modelOf"/> names for its key; how many it gave.</summary>
+    internal static int FillModels(List<Recipe> index, IReadOnlyDictionary<string, string> modelOf)
+    {
+        var filled = 0;
+        foreach (var r in index)
+            if (r.Model.Length == 0 && modelOf.TryGetValue(r.Key, out var model)) { r.Model = model; filled++; }
+        return filled;
+    }
+
     private static string BackfillMark => Path.Combine(Folder, "from history.txt");
 
     /// <summary>
@@ -300,6 +451,7 @@ internal static class JobRecipes
     /// </summary>
     public static void BackfillOnce(Func<Chat.Conversation, string> jobsFolder) => System.Threading.Tasks.Task.Run(() =>
     {
+        try { FillModelsOnce(); } catch (Exception) { }
         try
         {
             // Done once, unless the index is empty while steps are kept (bug 138 wiped it): then rebuilt from the chats again.
@@ -313,7 +465,7 @@ internal static class JobRecipes
                 {
                     var session = Chat.JobSessions.Get(folder, job.Key);
                     if (string.IsNullOrEmpty(session)) continue;
-                    Remember(job.Key, job.Title, job.Task, session, job.PassedAt > DateTime.MinValue, job.Ended > DateTime.MinValue ? job.Ended : job.Created);
+                    Remember(job.Key, job.Title, job.Task, session, job.PassedAt > DateTime.MinValue, job.Ended > DateTime.MinValue ? job.Ended : job.Created, conv.Key);
                     count++;
                 }
             }

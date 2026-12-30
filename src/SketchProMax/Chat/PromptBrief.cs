@@ -226,15 +226,26 @@ internal static class PromptBriefs
            - assumptions: every assumption you made, one short line each.
            - questions: only what is genuinely ambiguous and would change the result (0 to 4), each with 2 to 4 short
              options; recommended is the index of the safest or most likely option.
+        3. Build on what was done before. What earlier chats about this model remembered, and the jobs done on it, come with
+           the message: never ask what they already answer (which model holds the sheets, the standard, which berths, a
+           rule agreed there), and when the user asks for the same as earlier work ("as we did for 7 to 14", "like last
+           time"), the brief names those earlier jobs to build on rather than studying them again.
+        4. A submission, or a berth's sheets, follows the built-in formats; never ask what a submission includes:
+           submission_format (action=show, berth) gives the sheet set with its tags, schedules, key plan and view titles, and
+           submission_format (action=check) lists what is still open; match_drawing_format gives the drawings their look.
+           Put both under tools, and say in the brief that the sheets are built to that format and checked with it.
         Follow the user's notes, especially those starting "Brief preference:".
         """;
 
     /// <summary>The planning run's message: the request, its attachments, and the end of the conversation so far.</summary>
     public static string PlanMessage(string request, IEnumerable<string> attachmentNames, IEnumerable<(string Kind, string Text)> recent,
-        string remembered = "", string modelNote = "", bool autopilot = false)
+        string remembered = "", string modelNote = "", bool autopilot = false, string earlier = "")
     {
         var sb = new StringBuilder();
         if (remembered.Trim().Length > 0) sb.Append("What this chat remembers of its earlier work:\n").Append(Shorten(remembered, 1500)).Append("\n\n");
+        // Bug 156: a new chat's brief knew nothing of the same model's earlier chats and done jobs, so it asked again what
+        // was settled there (where the sheets are) and planned work done before from scratch.
+        if (earlier.Trim().Length > 0) sb.Append(Shorten(earlier.Trim(), 4000)).Append("\n\n");
         var context = new StringBuilder();
         foreach (var (kind, text) in Enumerable.Reverse(recent.ToList()))
         {

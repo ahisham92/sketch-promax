@@ -209,10 +209,12 @@ internal static class JobReview
     /// to be followed, EL and TL to be followed, no floor cut openings and neat modelling; the jobs never saw those rules,
     /// only the coordinator's summary and the checks did, so each job made the same mistakes and was sent back). "" none.
     /// </summary>
-    public static string RulesForJob(string recall) =>
-        recall.Trim().Length == 0 ? "" :
+    public static string RulesForJob(string recall, string earlier = "") =>
+        (recall.Trim().Length == 0 ? "" :
         "\n\nThe rules, methods and decisions agreed earlier in the chat. They hold for your work too, and the teammate who checks " +
-        $"your work judges it by them:\n{Cut(recall.Trim(), 3000)}";
+        $"your work judges it by them:\n{Cut(recall.Trim(), 3000)}") +
+        // Bug 156: a new chat's jobs started with nothing the model's earlier chats agreed, so mistakes fixed there came back.
+        (earlier.Trim().Length == 0 ? "" : $"\n\n{Cut(earlier.Trim(), 3500)}");
 
     /// <summary>The user's or the main chat's asks to the job after <paramref name="since"/> (not a check's send-back).</summary>
     public static string AsksSince(ChatJob job, DateTime since) =>

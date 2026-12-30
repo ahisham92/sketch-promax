@@ -104,17 +104,17 @@ internal static class BuildOnTests
             new() { Key = "k1", Title = "Berth 9 pile heads", Task = "Lower the Berth 9 king pile heads to the deck soffit and tag them on the pile plans", Ended = now, Steps = 3, Passed = true },
             new() { Key = "k2", Title = "Sheet list", Task = "Make the drawing list of the issue sheets with revision dates", Ended = now, Steps = 4 },
         };
-        var best = JobRecipes.Best(recipes, "Berth 10 pile heads: lower the king pile heads to the deck soffit and tag them on the plans", null);
+        var best = JobRecipes.Best(recipes, "Berth 10 pile heads", "Lower the king pile heads to the deck soffit and tag them on the plans", null);
         check("replay (bug 135): a job worded like one done before finds it, and not an unrelated one, and never itself",
-            best.Count == 1 && best[0].Recipe.Key == "k1" && JobRecipes.Best(recipes, "Berth 10 pile heads: lower the king pile heads to the deck soffit and tag them on the plans", "k1").Count == 0
-            && JobRecipes.Best(recipes, "Colour the fenders by type in the 3D view of Berth 10", null).Count == 0, string.Join(",", best.Select(x => x.Recipe.Key + " " + x.Score)));
+            best.Count == 1 && best[0].Recipe.Key == "k1" && JobRecipes.Best(recipes, "Berth 10 pile heads", "Lower the king pile heads to the deck soffit and tag them on the plans", "k1").Count == 0
+            && JobRecipes.Best(recipes, "Fender colours", "Colour the fenders by type in the 3D view of Berth 10", null).Count == 0, string.Join(",", best.Select(x => x.Recipe.Key + " " + x.Score)));
         var hint = JobRecipes.Hint(recipes[0], steps);
         check("replay (bug 135): the hint names the earlier job, each step with its id, and says to replay with only what differs changed",
             hint.Contains("Berth 9 pile heads") && hint.Contains("passed its check") && hint.Contains("2. run_revit_code: Lower the pile heads to the soffit [id k1#2]")
             && hint.Contains("worked_code action=get") && hint.Contains("only what differs changed"), hint);
         check("replay (bug 135): finished jobs are remembered as they end and from every saved chat once, and a new job gets the replay",
-            File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs")).Contains("SketchProMax.Tools.JobRecipes.Remember(job.Key, job.Title, job.Task, JobSessions.Get(JobsFolder(_conv), job.Key)")
-            && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs")).Contains("SketchProMax.Tools.JobRecipes.HintFor(job.Title + \" \" + job.Task, job.Key)")
+            File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs")).Contains("SketchProMax.Tools.JobRecipes.Remember(job.Key, job.Title, job.Task, JobSessions.Get(JobsFolder(_conv), job.Key), job.PassedAt > DateTime.MinValue, now, _conv.Key)")
+            && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs")).Contains("SketchProMax.Tools.JobRecipes.HintFor(job.Title, job.Task, job.Key, _conv.Key)")
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.cs")).Contains("Tools.JobRecipes.BackfillOnce(JobsFolder)")
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.cs")).Contains("Tools.WorkedCode.MergeDaily()")
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Bridge/BridgeServer.cs")).Contains("RevitTargets.StartFromFor = WorkedCode.StartFromFor;"), "");
