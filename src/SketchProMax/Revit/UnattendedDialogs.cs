@@ -13,7 +13,10 @@ namespace SketchProMax.Revit;
 /// Revit asked and what was answered goes in the call's result, so the worker knows (<see cref="TakeAnswered"/>), and in
 /// the activity log.
 ///
-/// Never touched: a dialog of the user's own command (Synchronize with Central, Link Revit, closing a view or Revit),
+/// Always answered, whatever runs: Revit's "Changes Not Synchronized with Central", with Synchronize with central
+/// (<see cref="Chat.PopupAnswer.AsksToSyncOnClose"/>, bug 168, the user's rule "synchronize by yourself always").
+///
+/// Never touched otherwise: a dialog of the user's own command (Synchronize with Central, Link Revit, closing a view or Revit),
 /// which runs outside our work (standing rule: Sketch ProMax never blocks or cancels a Revit command; on 31 Oct 2026 a run
 /// that carried on after Revit was opened again cancelled every one of them); and the dialogs other parts answer or must
 /// leave showing: the Location Position Changed prompt (<see cref="PositionPrompt"/>), "Unable to Access the Model"
@@ -84,10 +87,49 @@ internal static class UnattendedDialogs
         }
     }
 
+    /// <summary>
+    /// Answers Revit's "Changes Not Synchronized with Central" with "Synchronize with central" (at most
+    /// <see cref="Chat.PopupAnswer.SyncTries"/> times a model in 10 minutes, so a central model that can't be reached doesn't
+    /// hold Revit in a loop). It doesn't block or cancel the close: the close carries on, after the sync. The 15-minute gap of
+    /// auto sync (bug 161) is not touched: this sync is the one Revit itself asks for before the model closes.
+    /// </summary>
+    private static void SyncOnClose(object? sender, TaskDialogShowingEventArgs e)
+    {
+        var model = "";
+        try { model = (sender as UIApplication)?.ActiveUIDocument?.Document?.Title ?? ""; } catch (Exception) { }
+        var what = e.Message is { Length: > 0 } m ? Chat.JobBoard.OneLine(m, 160) : e.DialogId ?? "";
+        var id = e.DialogId ?? "";
+        if (!Chat.PopupAnswer.TakeSyncTry(model, DateTime.Now))
+        {
+            try { Tools.ActivityLog.Note("popup_left", $"Revit asked \"{what}\" ({id}) again after {Chat.PopupAnswer.SyncTries} syncs that didn't go through; it waits for a click (nothing was dropped)."); }
+            catch (Exception) { }
+            return;
+        }
+        bool taken;
+        try { taken = e.OverrideResult(Chat.PopupAnswer.SyncWithCentral); } catch (Exception) { taken = false; }
+        var on = model.Length > 0 ? model + ": " : "";
+        var line = taken
+            ? on + $"Revit asked \"{what}\": Sketch ProMax answered Synchronize with central, so the changes are in central and the close carried on."
+            : on + $"Revit asked \"{what}\" ({id}); Synchronize with central wasn't taken, so it waits for a click.";
+        if (taken)
+        {
+            if (Chat.Autopilot.Unattended) Chat.Autopilot.Log(Chat.AutopilotEntry.Popup, line);
+            else if (Chat.Away.On) Chat.Away.Note(line);
+        }
+        try { Tools.ActivityLog.Note(taken ? "popup_answered" : "popup_left", line + (id.Length > 0 ? $" [{id}]" : "")); } catch (Exception) { }
+    }
+
     private static void OnDialog(object? sender, DialogBoxShowingEventArgs e)
     {
         try
         {
+            // "Changes Not Synchronized with Central" is answered with Synchronize, always (bug 168, the user's rule:
+            // "synchronize by yourself always"): the close goes on, with the changes in central, never dropped.
+            if (e is TaskDialogShowingEventArgs closing && Chat.PopupAnswer.AsksToSyncOnClose(closing.DialogId, closing.Message))
+            {
+                SyncOnClose(sender, closing);
+                return;
+            }
             // Only while our work runs on Revit's thread: the user's own commands' dialogs show as usual.
             if (App.Dispatcher is not { IsRunning: true }) return;
             var unattended = Chat.Autopilot.Unattended || Chat.Away.On;
