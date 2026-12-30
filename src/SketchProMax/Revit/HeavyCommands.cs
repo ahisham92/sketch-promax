@@ -8,7 +8,7 @@ namespace SketchProMax.Revit;
 /// any command the user ticked in the Rescue window after it froze Revit; never sync, save, open, close or links). Each
 /// is bound with an AddInCommandBinding whose BeforeExecuted shows a hint in the corner (UI.CommandHint) and lets Revit
 /// run the command at once (no Executed handler, so Revit's own command runs): nothing is ever cancelled. "Don't show
-/// this again" takes it off the list. A command another add-in has bound already is left alone.
+/// this again" takes it off the list. The same command's hint shows at most once every 30 minutes. A command another add-in has bound already is left alone.
 /// A binding is never removed while Revit runs: removing (and binding again) a command that is running, such as Create
 /// Spot Elevation waiting for a click while a newer core was switched to, closed Revit on 27 Oct 2026. A command taken
 /// off the list keeps its binding and runs without a word; a newer core takes the bindings over from the older one.
@@ -19,6 +19,7 @@ internal static class HeavyCommands
     private const string Slot = "SketchProMax.HeavyCommands.Bound";
     private static Dictionary<string, AddInCommandBinding> Bound = new(StringComparer.Ordinal);
     private static UIApplication? _app;
+    private static readonly Dictionary<string, DateTime> HintShown = new(StringComparer.Ordinal);
 
     /// <summary>The commands bound now (for the field test).</summary>
     internal static IReadOnlyCollection<string> BoundIds => Bound.Keys;
@@ -77,6 +78,8 @@ internal static class HeavyCommands
             var id = e.CommandId?.Name ?? "";
             // Off the list ("Don't show this again"), or one of the everyday long commands: nothing shown.
             if (FreezeCause.Load().FirstOrDefault(w => w.Id == id) is not { } warned) return;
+            // Shown at most once every 30 minutes for the same command (FreezeCause.HintEvery).
+            if (!FreezeCause.HintDue(HintShown, id, DateTime.UtcNow)) return;
             var (main, content) = FreezeCause.Warning(warned);
             UI.CommandHint.Show(main, content, () => FreezeCause.Forget(id));
             Tools.ActivityLog.Note("heavy_command", $"{warned.Name}: hint shown, the command ran");

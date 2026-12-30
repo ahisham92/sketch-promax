@@ -179,9 +179,23 @@ internal static class FreezeCause
 
     /// <summary>
     /// How long Revit may be stuck before the Rescue window opens: 20 s, but 1 min for everyday long work (opening a model
-    /// or a link, syncing, saving), so the window doesn't open at every short sync of a big model.
+    /// or a link, syncing, saving, exporting, printing: by its bracket in the journal or by the command), so the window
+    /// doesn't open at every short sync of a big model; and 3 min for that work while Revit is visibly at it (processor,
+    /// memory, files or journal moving). In December 2026 the window opened 323 times, 177 of them for Revit's own saves,
+    /// syncs, opens, exports and prints, most over in under a minute: a Ctrl+S save to central (ID_FILE_SAVE_TO_CENTRAL_SHORTCUT)
+    /// wasn't taken for a save.
     /// </summary>
-    public static TimeSpan OpenAfter(Busy busy) => Routine.Contains(busy.What) ? TimeSpan.FromMinutes(1) : TimeSpan.FromSeconds(20);
+    /// <param name="oursRunning">A Sketch ProMax call runs on Revit's thread: then it is what holds Revit (the journal's
+    /// last command is only what was open), so the window, which can stop it, opens after 20 s.</param>
+    public static TimeSpan OpenAfter(Busy busy, Progress? progress = null, bool oursRunning = false)
+    {
+        if (busy.Ours || oursRunning || !IsEveryday(busy)) return TimeSpan.FromSeconds(20);
+        return progress is Progress.Working or Progress.Files ? TimeSpan.FromMinutes(3) : TimeSpan.FromMinutes(1);
+    }
+
+    /// <summary>Everyday long work of Revit's own: a known bracket (sync, open, save, links) or an everyday command.</summary>
+    public static bool IsEveryday(Busy busy) =>
+        Routine.Contains(busy.What) || busy.What != "something of its own" && Everyday(busy.CommandId ?? "", busy.What);
 
     private static readonly HashSet<string> Routine = new(Brackets.Values, StringComparer.Ordinal);
 
@@ -371,6 +385,20 @@ internal static class FreezeCause
     }
 
     /// <summary>The warning shown before the command runs: (main line, details).</summary>
+    /// <summary>
+    /// The same command's hint at most once in this long: it is a reminder, not a question. In December 2026 Delete the
+    /// selection, once ticked after a 95 s delete, showed its hint 826 times, 390 of them in one day.
+    /// </summary>
+    public static readonly TimeSpan HintEvery = TimeSpan.FromMinutes(30);
+
+    /// <summary>True (and noted in <paramref name="shown"/>) when the hint of <paramref name="id"/> is due now.</summary>
+    public static bool HintDue(IDictionary<string, DateTime> shown, string id, DateTime now)
+    {
+        if (shown.TryGetValue(id, out var at) && now - at < HintEvery && now >= at) return false;
+        shown[id] = now;
+        return true;
+    }
+
     public static (string Main, string Content) Warning(Warned w) =>
         ($"{w.Name} can take a while",
          (w.Seconds > 0

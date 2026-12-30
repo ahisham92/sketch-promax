@@ -69,6 +69,27 @@ internal static class FreezeTests
         check("freeze: never a warning for syncing", !FreezeCause.OfferWarning(sync, TimeSpan.FromMinutes(10)), "");
         check("freeze: the window waits 1 min for a sync, 20 s for a command",
             FreezeCause.OpenAfter(sync) == TimeSpan.FromMinutes(1) && FreezeCause.OpenAfter(busy) == TimeSpan.FromSeconds(20), "");
+        var shownAt = new Dictionary<string, DateTime>();
+        var t9 = new DateTime(2026, 12, 10, 9, 0, 0);
+        check("freeze: a command's hint shows once, then not again for 30 min, then again",
+            FreezeCause.HintDue(shownAt, "ID_BUTTON_DELETE", t9) && !FreezeCause.HintDue(shownAt, "ID_BUTTON_DELETE", t9.AddMinutes(5))
+            && FreezeCause.HintDue(shownAt, "ID_FINISH_SKETCH", t9.AddMinutes(5)) && FreezeCause.HintDue(shownAt, "ID_BUTTON_DELETE", t9.AddMinutes(31)), "");
+        var ctrlS = FreezeCause.Read(
+        [
+            "  'E 29-Dec-2026 13:10:00.000;   0:< ",
+            "  Jrn.Command \"AccelKey\"  , \"Save the active project back to the Central Model , ID_FILE_SAVE_TO_CENTRAL_SHORTCUT\" ",
+        ]);
+        var browse = FreezeCause.Read(["  Jrn.Command \"Ribbon\"  , \"Revit model browser open , ID_REVIT_MODEL_BROWSER_OPEN\" "]);
+        var print = FreezeCause.Read(["  Jrn.Command \"Ribbon\"  , \"Print the active window , ID_FILE_PRINT\" "]);
+        check("freeze: a Ctrl+S save to central, opening a file and printing wait 1 min too (Dec 2026: 177 openings for those)",
+            FreezeCause.OpenAfter(ctrlS) == TimeSpan.FromMinutes(1) && FreezeCause.OpenAfter(browse) == TimeSpan.FromMinutes(1)
+            && FreezeCause.OpenAfter(print) == TimeSpan.FromMinutes(1), $"{ctrlS.What} {FreezeCause.OpenAfter(ctrlS)} / {browse.What} {FreezeCause.OpenAfter(browse)}");
+        check("freeze: everyday work Revit is visibly doing waits 3 min, a quiet one 1 min",
+            FreezeCause.OpenAfter(sync, FreezeCause.Progress.Working) == TimeSpan.FromMinutes(3) && FreezeCause.OpenAfter(sync, FreezeCause.Progress.Files) == TimeSpan.FromMinutes(3)
+            && FreezeCause.OpenAfter(sync, FreezeCause.Progress.Quiet) == TimeSpan.FromMinutes(1), "");
+        check("freeze: a busy ordinary command, or our own call during a save, still opens it after 20 s",
+            FreezeCause.OpenAfter(busy, FreezeCause.Progress.Working) == TimeSpan.FromSeconds(20)
+            && FreezeCause.OpenAfter(ctrlS, FreezeCause.Progress.Working, oursRunning: true) == TimeSpan.FromSeconds(20), "");
 
         // Working or stuck, from samples a second apart (8 cores; memory in bytes).
         const long Mb = 1024 * 1024;

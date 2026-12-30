@@ -253,12 +253,21 @@ public static class CoreEntry
     /// </summary>
     private static string RibbonText()
     {
+        // The manifest took 1 to 3.6 s at some starts in December 2026 (25 ms at others): its parts are timed apart, so
+        // the startup_timing line says which one to make faster.
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var registry = App.Bridge?.Registry ?? Tools.ToolRegistry.CreateDefault();
+        Revit.StartupTimings.Phase("ribbon tools", sw.ElapsedMilliseconds);
+        sw.Restart();
         IReadOnlyList<Favourites.Item> favourites;
         try { favourites = FavouritesRibbon.Shown; }
         catch (Exception) { favourites = []; }
-        return CoreRibbonManifest.Build(name => registry.IsBuiltIn(name) && registry.Find(name) is { } tool ? RibbonTools.Summary(tool.Description) : null,
+        Revit.StartupTimings.Phase("ribbon favourites", sw.ElapsedMilliseconds);
+        sw.Restart();
+        var text = CoreRibbonManifest.Build(name => registry.IsBuiltIn(name) && registry.Find(name) is { } tool ? RibbonTools.Summary(tool.Description) : null,
             favourites);
+        Revit.StartupTimings.Phase("ribbon layout", sw.ElapsedMilliseconds);
+        return text;
     }
 
     /// <summary>

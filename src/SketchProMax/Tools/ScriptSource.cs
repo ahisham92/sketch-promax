@@ -45,6 +45,36 @@ internal static class ScriptSource
     public static string Wrap(string code) => Header + "\n" + code + Footer;
 
     /// <summary>
+    /// The full source with the given ones of the given variables (app, uidoc, doc, log, args) renamed out of the
+    /// snippet's way: a snippet that declares its own "log" or "app" (it did, 7 times in December 2026: var log = new
+    /// List&lt;string&gt;(), var app = floors) then compiles, its own variable being the one it means. Line numbers stay the same.
+    /// </summary>
+    public static string Wrap(string code, ICollection<string> renamed)
+    {
+        if (renamed.Count == 0) return Wrap(code);
+        var header = Header;
+        foreach (var (type, name) in Given)
+            if (renamed.Contains(name)) header = header.Replace($"{type} {name},", $"{type} spmGiven_{name},").Replace($"{type} {name})", $"{type} spmGiven_{name})");
+        return header + "\n" + code + Footer;
+    }
+
+    /// <summary>The variables every snippet is given, with their types as the header writes them.</summary>
+    internal static readonly (string Type, string Name)[] Given =
+        [("UIApplication", "app"), ("UIDocument", "uidoc"), ("Document", "doc"), ("System.Text.StringBuilder", "log"), ("IDictionary<string, object>", "args")];
+
+    private static readonly System.Text.RegularExpressions.Regex ShadowError =
+        new(@"A local or parameter named '(?<name>\w+)' cannot be declared in this scope because that name is used in an enclosing local scope", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>The given variables the compile errors say the snippet declares again (CS0136), e.g. "log".</summary>
+    public static HashSet<string> Shadowed(string errors)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (System.Text.RegularExpressions.Match m in ShadowError.Matches(errors ?? ""))
+            if (Given.Any(g => g.Name == m.Groups["name"].Value)) names.Add(m.Groups["name"].Value);
+        return names;
+    }
+
+    /// <summary>
     /// The snippet as it is compiled, most checked first: with a stop check (SpmCheckpoint) at the start of every loop
     /// step and lambda (expression lambdas too), then with checks in loops and block lambdas only (when the first doesn't
     /// compile, such as a lambda that returns nothing), then as written (its errors are the ones reported). So a snippet
@@ -125,6 +155,7 @@ internal static class ScriptSource
         ("Zoom Type is NOT Zoom", "Set PrintParameters.ZoomType = ZoomType.Zoom before setting Zoom (and ZoomType.FitToPage before PageOrientation-only changes)."),
         ("Zoom Type is NOT", "Set PrintParameters.ZoomType to the matching ZoomType before setting that value."),
         ("Object reference not set", "Something was null on that line: get_Parameter/LookupParameter, doc.GetElement, Category, Location, get_Geometry and ActiveView return null when absent. Check them (?. or 'is not null') before use."),
+        ("open transaction phase started by API client", "Saving (doc.Save, doc.SaveAs), synchronizing, closing a model and loading or reloading a link (RevitLinkType.Load, Reload, LoadFrom) can't run inside a code call: the call keeps a transaction group open so it is one Undo step. Save with save_model (force=true only when the user asked for a save) and load or reload links with reload_links; do the model edits in the code call, then call those tools."),
         ("no open transaction", "run_revit_query_code already runs inside a rolled-back transaction; don't start or commit your own there. In run_revit_code use own_transactions only for edit scopes."),
         ("is not a valid object", "An element or object was deleted or regenerated (for example after doc.Regenerate or a delete). Fetch it again by id after the change."),
         ("Family loading failed", "Loading an edited family back into the project (familyDoc.LoadFamily) fails inside run_revit_query_code (its rolled-back trial) and while any transaction is open in the project, and each try can hold Revit for minutes. Don't try it there: do the edit for real with run_revit_code (own_transactions, close the family's transactions first, then LoadFamily with an IFamilyLoadOptions that overwrites), or use a void cut / join in the project instead."),

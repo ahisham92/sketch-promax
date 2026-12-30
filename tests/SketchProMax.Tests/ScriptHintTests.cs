@@ -16,6 +16,7 @@ internal static class ScriptHintTests
             && ScriptSource.RuntimeHint("This operation is not valid for when the revision numbering is per sheet.").Contains("GetRevisionNumberOnSheet")
             && ScriptSource.RuntimeHint("Current Zoom Type is NOT Zoom.").Contains("ZoomType.Zoom")
             && ScriptSource.RuntimeHint("Object reference not set to an instance of an object.").Contains("null")
+            && ScriptSource.RuntimeHint("Operation is not permitted when there is any open transaction phase started by API client.").Contains("save_model")
             && ScriptSource.RuntimeHint("Something new") == "", ScriptSource.RuntimeHint("Current Zoom Type is NOT Zoom."));
     }
 }

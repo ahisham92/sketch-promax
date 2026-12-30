@@ -171,6 +171,17 @@ internal static class CatalogTests
             && (string?)Call(sample, "String", "obj") == "{\"a\": 1}" && Equals(Call(sample, "OptBool", "flag", false), true)
             && ((IList)Call(sample, "StringList", "list")!).Count == 2 && ((IList)Call(sample, "LongList", "ids")!).Count == 2, "");
         check("ToolArgs treats null as missing", Equals(Call(sample, "Has", "none"), false) && Call(sample, "OptString", "none") is null, "");
+        // Sent as text by a Claude app holding an older copy of the schema (find_clashes checks, 9 Dec 2026).
+        var texted = Args("""{"checks": "[{\"name\": \"A\"}, {\"name\": \"B\"}]", "where": " {\"parameter\": \"Berth\"} ", "w": "1600", "ids": ["4", 5], "on": "true", "code": "{ not json", "s": "[draft]"}""");
+        var raw = (IReadOnlyDictionary<string, JsonElement>)argsType.GetProperty("Raw")!.GetValue(texted)!;
+        check("ToolArgs reads a list or object sent as JSON text",
+            ((IEnumerable<JsonElement>)Call(texted, "Array", "checks")!).Count() == 2 && raw["where"].ValueKind == JsonValueKind.Object
+            && raw["where"].GetProperty("parameter").GetString() == "Berth", raw["checks"].GetRawText());
+        check("ToolArgs reads numbers and yes/no sent as text",
+            Equals(Call(texted, "OptLong", "w"), 1600L) && Equals(Call(texted, "OptDouble", "w"), 1600.0) && Equals(Call(texted, "OptBool", "on", false), true)
+            && ((IList)Call(texted, "LongList", "ids")!).Count == 2, "");
+        check("ToolArgs keeps text that only looks like JSON as text",
+            (string?)Call(texted, "String", "code") == "{ not json" && (string?)Call(texted, "String", "s") == "[draft]", (string?)Call(texted, "String", "s") ?? "");
         var missing = Throws(() => Call(sample, "String", "nope"));
         check("ToolArgs names a missing argument", missing?.Contains("nope") == true, missing ?? "no error");
 

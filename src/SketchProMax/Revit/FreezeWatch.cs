@@ -126,7 +126,7 @@ internal static class FreezeWatch
                 else if (kind == Kind.NotResponding && Chat.Autopilot.Unattended && DateTime.Now - _hangChecked >= TimeSpan.FromSeconds(30))
                     RestartIfHung(DateTime.Now - since);
                 if (kind != Kind.Responding && !shown && DateTime.Now - since >= OpenAfter
-                         && (kind == Kind.HiddenDialog || DateTime.Now - since >= FreezeCause.OpenAfter(Cause())))
+                         && (kind == Kind.HiddenDialog || DateTime.Now - since >= FreezeCause.OpenAfter(Cause(), Activity().Progress, OursNow() is not null)))
                 {
                     shown = true;
                     UI.RescueWindow.Open(automatic: true);
