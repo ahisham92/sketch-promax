@@ -21,5 +21,9 @@ internal static class StepReadTests
         check("step reads: a read in steps neither holds Revit nor stands in the way once its first call ended",
             jobs.Contains("if (j.ReadsInSteps && j.Continuation is not null && j.Started is not null) return false;")
             && Read("src/SketchProMax/Bridge/BridgeServer.cs").Contains("else if (!tool.ModifiesModel) Jobs.LetOthersIn(job);"), "");
+        var gate = Read("src/SketchProMax/Tools/IssueGate.cs");
+        check("step reads (bug 177): the issue check's double counting looks in the sheets' plan areas, and its kept result is per sheet set",
+            gate.Contains("DoubleCounting.Start(doc, DoubleCounting.SheetAreas(doc, Run.Sheets.Select(s => s.Id)))") && gate.Contains("(\"sheets:\" + string.Join(")
+            && Read("src/SketchProMax/Tools/QuantityTools.cs").Contains("if (!v.CropBoxActive || v.CropBox is not { } crop) return null;"), "");
     }
 }

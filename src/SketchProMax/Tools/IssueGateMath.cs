@@ -293,7 +293,7 @@ internal static class IssueGateMath
 /// <summary>
 /// What one check of the issue gate found, kept for the next run while the model hasn't changed (bug 160): several chat
 /// jobs each ran issue_check on their own sheets, and each ran the same whole-model checks again (4.5 minutes each on a
-/// berths model). The findings of a check don't depend on the sheets asked for (they are mapped to the sheets after), so
+/// berths model). The findings of a check are mapped to the sheets after (the overlap search, which looks in the sheets' plan areas, keys on the sheets too, bug 177), so
 /// a run on the same model, unchanged since (Revit/ChangeTracker.Version: any transaction, undo, sync or
 /// link reload changes it), with the same inputs (the spec checklist and BOQ files and their last write times), reuses
 /// them. No Revit here, so the tests run it.
