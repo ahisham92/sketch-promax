@@ -89,6 +89,14 @@ internal static class CrashSafetyTests
         var lazy = Source("UI", "LazyPane.cs");
         var fill = Body(lazy, "private void Fill(");
         check("threads: a pane tab that failed tries again on a click and logs why", fill.Contains("_filled = false;") && fill.Contains("ui_error_caught") && !lazy.Contains("Restart Revit to try again"), "");
+        // Bug 153 (30 Dec 2026): after an update a host left behind filled late and took the chat from the shown tab.
+        check("pane tabs: only the shown host fills", SketchProMax.UI.PaneFill.Should(true, false, false) && !SketchProMax.UI.PaneFill.Should(false, false, false), "");
+        check("pane tabs: a host left behind never takes the chat, even with its content gone", !SketchProMax.UI.PaneFill.Should(false, true, false), "");
+        check("pane tabs: the shown host whose content was taken fills again", SketchProMax.UI.PaneFill.Should(true, true, false) && !SketchProMax.UI.PaneFill.Should(true, true, true), "");
+        check("pane tabs: Fill asks PaneFill.Should with Current, and a stopped core's hosts are marked dead",
+            fill.Contains("PaneFill.Should(Current") && Body(lazy, "public static void Forget(").Contains("_dead = true") && lazy.Contains("protected override void OnContentChanged("), "");
+        check("pane tabs: a host with its content taken is filled again, not replaced by a second host",
+            !Body(lazy, "public static FrameworkElement For(").Contains("host._filled && host.Content is null"), "");
     }
 
     /// <summary>The text of the member whose declaration starts with <paramref name="start"/>, to its closing brace.</summary>
