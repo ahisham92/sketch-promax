@@ -78,7 +78,7 @@ internal static class CompanionMath
         var t = title.Trim();
         if (t.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase)) t = t[..^4];
         var at = t.LastIndexOf('_');
-        // A local copy is "<central>_<user name>" with a dot in the user name (ahmed.smith): drop that part.
+        // A local copy is "<central>_<user name>" with a dot in the user name (jo.smith): drop that part.
         if (at > 0 && t[(at + 1)..].Contains('.')) t = t[..at];
         return t;
     }

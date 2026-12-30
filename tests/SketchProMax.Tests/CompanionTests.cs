@@ -15,10 +15,10 @@ internal static class CompanionTests
         check("window: a line cut short when Revit closed is skipped, the rest kept", parsed.Count == 2 && parsed[0].Number == 6 && parsed[1].Text == "hi", parsed.Count.ToString());
         check("window: an entry the chat took isn't taken twice", CompanionMath.NotTaken(parsed, new HashSet<string> { "a1" }).Single().Id == "c3", "");
 
-        var older = new CompanionMath.Snapshot("k1", "Tin", ["N25-TIN-SB_a.user"], [], [], DateTime.UtcNow.AddMinutes(-1), 1);
-        var newer = new CompanionMath.Snapshot("k2", "Apa", ["N25-APA-SB_a.user"], [], [], DateTime.UtcNow, 2);
-        check("window: shows the chat working on its own model", CompanionMath.For([older, newer], "N25-TIN-SB_a.user")?.ChatKey == "k1", "");
-        check("window: a local copy's user name and .rvt are ignored", CompanionMath.Same("N25-TIN-SB_a.user", "N25-TIN-SB.rvt") && !CompanionMath.Same("N25-APA-SB_1000_a.user", "N25-APA-SB"), CompanionMath.Bare("N25-APA-SB_1000_a.user"));
+        var older = new CompanionMath.Snapshot("k1", "M1", ["P01-M1-SB_a.user"], [], [], DateTime.UtcNow.AddMinutes(-1), 1);
+        var newer = new CompanionMath.Snapshot("k2", "M2", ["P01-M2-SB_a.user"], [], [], DateTime.UtcNow, 2);
+        check("window: shows the chat working on its own model", CompanionMath.For([older, newer], "P01-M1-SB_a.user")?.ChatKey == "k1", "");
+        check("window: a local copy's user name and .rvt are ignored", CompanionMath.Same("P01-M1-SB_a.user", "P01-M1-SB.rvt") && !CompanionMath.Same("P01-M2-SB_1000_a.user", "P01-M2-SB"), CompanionMath.Bare("P01-M2-SB_1000_a.user"));
         check("window: with no chat of its own it shows the newest", CompanionMath.For([older, newer], "Other model")?.ChatKey == "k2", "");
         var back = CompanionMath.ReadSnapshot(CompanionMath.Serialize(newer with { Questions = [new(4, "Job 2", "Which?", ["a", "b"], 1)] }));
         check("window: a snapshot reads back whole", back?.Questions.Single().Options.Count == 2 && back.Questions[0].Recommended == 1, "");
