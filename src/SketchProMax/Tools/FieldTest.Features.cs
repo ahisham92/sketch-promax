@@ -1228,7 +1228,7 @@ internal static partial class FieldTest
             Revit.AutoSync.SyncForTest = (_, keep) => { syncs.Add(keep); return null; };
             Revit.AutoSync.SharedForTest = true;
             Revit.AutoSync.ResetForTest();
-            rule.Configure(true, 20);
+            rule.Configure(true, 20, TimeSpan.Zero);
             rule.Resume();
             Revit.AutoSync.Seen(doc);
             rule.Synced(Revit.AutoSync.Key(doc));
