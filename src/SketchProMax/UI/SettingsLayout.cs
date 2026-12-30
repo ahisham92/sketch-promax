@@ -42,6 +42,7 @@ internal static class SettingsLayout
         ["ChatCrewWorkers"] = Chat,
         ["ChatCrewApplier"] = Chat,
         ["JobsGiveWay"] = Chat,
+        ["JobsReaderCopy"] = Chat,
         ["AutoSync"] = Chat,
         ["AutoSyncChanges"] = Chat,
         ["ChatTypeDefault"] = Chat,

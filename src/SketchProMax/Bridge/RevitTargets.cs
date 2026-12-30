@@ -70,9 +70,16 @@ internal sealed class RevitTargets
     // A job looked for what already exists (a ready-made tool or kept code) before its first code call (bug 129).
     private volatile bool _looked;
 
-    private sealed record Session(int Pid, string Pipe, string RevitVersion, bool Busy, string? Blocked, List<(string Title, string Path, bool Active)> Documents);
+    private sealed record Session(int Pid, string Pipe, string RevitVersion, bool Busy, string? Blocked, List<(string Title, string Path, bool Active)> Documents,
+        Reader? ReaderOf = null);
+
+    /// <summary>A reader copy's window (bug 195): the central it copied, when, and whether it answers now.</summary>
+    private sealed record Reader(string Source, DateTime OpenedUtc, bool Ready, string? CopyTitle);
 
     // ---- Set by the add-in (the connector program leaves them null) ------------------------------------------------
+
+    /// <summary>The central model path of a window's open model (pid, title), for the reader copy (bug 195); null when not workshared.</summary>
+    public static Func<int, string, string?>? Central;
 
     /// <summary>The model (its title) a chat's job was given to work on, by the job's key; null or "" when none.</summary>
     public static Func<string, string?>? JobModel;
@@ -157,7 +164,13 @@ internal sealed class RevitTargets
 
         if (HoldFirstCode(name, arguments) is { } held) return Text(held, true);
 
-        var sessions = await DiscoverAsync(ct).ConfigureAwait(false);
+        var everything = await DiscoverAsync(ct).ConfigureAwait(false);
+        // Reader copies (bug 195) take only a job's reads with from_copy; they are never listed, chosen or worked on.
+        var readers = everything.Where(x => x.ReaderOf is not null).ToList();
+        var sessions = everything.Where(x => x.ReaderOf is null).ToList();
+        var fromCopy = arguments is not null && arguments.TryGetValue("from_copy", out var fc) && fc.ValueKind == JsonValueKind.True;
+        if (arguments is not null && arguments.ContainsKey("from_copy"))
+            arguments = arguments.Where(kv => kv.Key != "from_copy").ToDictionary(kv => kv.Key, kv => kv.Value);
         if (name == "list_revit_models") return Text(Describe(sessions), false);
         if (name == "use_revit_model") return Choose(sessions, arguments);
         if (name == ConnectorTools.OpenTool) return await OpenAsync(sessions, arguments, ct).ConfigureAwait(false);
@@ -189,6 +202,32 @@ internal sealed class RevitTargets
                 return Text("Several Revit windows are open. Ask the user which model to work on, then call use_revit_model.\n" + Describe(sessions), true);
             target = sessions[0];
             chosen = _target = new Target(target.Pid, null);
+        }
+
+        // A job's read of work that isn't its fresh change: answered by the reader copy, so the user's Revit isn't held (bug 195).
+        var copyNote = "";
+        if (ReaderCopyMath.Route(name, fromCopy, _caller.FromChat && _caller.Job is { Length: > 0 }))
+        {
+            var liveDoc = target.Documents.FirstOrDefault(d => chosen!.Model is { } m ? string.Equals(d.Title, m, StringComparison.OrdinalIgnoreCase) : d.Active);
+            var copy = readers.FirstOrDefault(r => r.ReaderOf!.Ready && !r.Busy && liveDoc.Title is not null
+                && (Central?.Invoke(target.Pid, liveDoc.Title) is { } central && string.Equals(r.ReaderOf.Source, central, StringComparison.OrdinalIgnoreCase))
+                && ReaderCopyMath.Fresh(r.ReaderOf.OpenedUtc, ReaderCopyMath.LastSync(r.ReaderOf.Source)));
+            if (copy is not null)
+            {
+                var ask = JsonSerializer.Serialize(new { method = "call_tool", name, arguments = arguments ?? new Dictionary<string, JsonElement>(), origin = (string?)null, job = (string?)null });
+                var answer = await SendAsync(copy.Pipe, ask, 5000, ct).ConfigureAwait(false);
+                if (answer is not null)
+                {
+                    using var ad = JsonDocument.Parse(answer);
+                    var ar = ad.RootElement;
+                    var aText = ar.GetProperty("text").GetString() ?? "";
+                    var aErr = ar.TryGetProperty("isError", out var ae0) && ae0.GetBoolean();
+                    var aPng = ar.TryGetProperty("pngBase64", out var ap) && ap.ValueKind == JsonValueKind.String ? ap.GetString() : null;
+                    RemoteActivity?.Invoke(_caller.Job ?? "", "");
+                    return new ConnectorResult(ReaderCopyMath.Note(copy.ReaderOf!.OpenedUtc.ToLocalTime()) + aText, aErr, aPng);
+                }
+            }
+            copyNote = ReaderCopyMath.FellBack;
         }
 
         // Job questions don't touch a model, so they skip switching models (which would wait behind a busy Revit). Every
@@ -247,7 +286,7 @@ internal sealed class RevitTargets
         var isError = root.TryGetProperty("isError", out var e) && e.GetBoolean();
         var png = root.TryGetProperty("pngBase64", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
         if (remote && !ct.IsCancellationRequested && RemoteAfter is { } after) text = after(caller, name, text);
-        return new ConnectorResult(text, isError, png);
+        return new ConnectorResult(text + copyNote, isError, png);
     }
 
     private ConnectorResult Choose(List<Session> sessions, IDictionary<string, JsonElement>? arguments)
@@ -406,7 +445,11 @@ internal sealed class RevitTargets
                     : [];
                 var busy = p.RootElement.TryGetProperty("busy", out var b) && b.ValueKind == JsonValueKind.True;
                 var blocked = p.RootElement.TryGetProperty("blocked", out var bl) && bl.ValueKind == JsonValueKind.String ? bl.GetString() : null;
-                found.Add(new Session(pid, pipe, version, busy, blocked, docs));
+                Reader? reader = null;
+                if (p.RootElement.TryGetProperty("reader", out var rd) && rd.ValueKind == JsonValueKind.Object)
+                    reader = new Reader(rd.GetProperty("source").GetString() ?? "", new DateTime(rd.GetProperty("openedUtc").GetInt64(), DateTimeKind.Utc),
+                        rd.GetProperty("ready").GetBoolean(), docs.FirstOrDefault(d => d.Item3).Item1);
+                found.Add(new Session(pid, pipe, version, busy, blocked, docs, reader));
             }
             catch (JsonException) { }
         }

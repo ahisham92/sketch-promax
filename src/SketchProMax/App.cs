@@ -186,6 +186,17 @@ public sealed class App : IExternalApplication
         try { UI.TritoTabOrder.Start(); } catch (Exception) { /* cosmetic: the tab stays where Revit put it */ }
         // The version that runs, on the TritoRevit tab's first panel and its Update button.
         UI.TritoBrand.Attach(app);
+        // The reader copy (bug 195): a second Revit that only answers jobs' reads; none of the chat, Lifeline or updates run there.
+        var reader = Revit.ReaderCopy.IsReader;
+        if (reader)
+        {
+            try { ChangeTracker.Start(app); } catch (Exception) { }
+            try { Revit.ReaderCopy.StartReader(app); } catch (Exception) { }
+            UnattendedDialogs.Watch(app);
+            _started = true;
+            return;
+        }
+        try { Revit.ReaderCopy.StartLive(app); } catch (Exception) { /* jobs read live */ }
         if (!shared)
         {
             // The chat's own connection, inside Revit (no helper program to start): a new port and token for each core.
@@ -381,6 +392,7 @@ public sealed class App : IExternalApplication
         if (!_started) return;
         _started = false;
         _life?.Cancel();
+        try { Revit.ReaderCopy.StopLive(); } catch (Exception) { }
         try { Chat.ChatPane.Stop(app); } catch (Exception) { }
         try { Chat.NotesView.Stop(); } catch (Exception) { }
         try { TimeLog.Stop(app); } catch (Exception) { }

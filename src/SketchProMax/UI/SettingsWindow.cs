@@ -55,6 +55,7 @@ public sealed class SettingsWindow : Window
     private readonly ComboBox _jobBudget = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _jobReview = new() { MinHeight = 26, MinWidth = 200, Margin = new Thickness(6, 0, 6, 0) };
     private readonly CheckBox _autoSync = Check("Synchronize with central after every");
+    private readonly CheckBox _readerCopy = Check("Jobs read from a hidden copy of the model in a second Revit (trial)");
     private readonly CheckBox _giveWay = Check("Jobs wait while I answer in the chat or edit the model, and never freeze Revit more than 10 s while I work");
     private readonly CheckBox _autopilotWeekly = Check("When a weekly limit pauses the autopilot, carry on by itself when the week resets");
     private readonly ComboBox _handover = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
@@ -113,6 +114,7 @@ public sealed class SettingsWindow : Window
         _jobReview.SelectedIndex = Chat.JobReview.Normal(_settings.ChatJobReview) switch { Chat.JobReview.AutopilotOnly => 1, Chat.JobReview.Off => 2, _ => 0 };
         _autoSync.IsChecked = _settings.AutoSync;
         _giveWay.IsChecked = _settings.JobsGiveWay;
+        _readerCopy.IsChecked = _settings.JobsReaderCopy;
         _autopilotWeekly.IsChecked = _settings.AutopilotResumeWeekly;
         foreach (var n in Chat.JobHandover.Choices)
             _handover.Items.Add(new ComboBoxItem { Content = n == 0 ? "never" : n.ToString(System.Globalization.CultureInfo.CurrentCulture), Tag = n });
@@ -481,6 +483,9 @@ public sealed class SettingsWindow : Window
         _giveWay.Margin = new Thickness(0, 8, 0, 0);
         AutomationProperties.SetHelpText(_giveWay, "Moving around the model never holds the jobs. While you type or click in the chat, or place, sketch or edit something, no job starts a step. A job step that holds Revit 10 s while you work stops and is done in smaller steps. Auto sync waits while you use Revit.");
         page.Children.Add(Place("JobsGiveWay", _giveWay));
+        _readerCopy.Margin = new Thickness(0, 8, 0, 0);
+        AutomationProperties.SetHelpText(_readerCopy, "While jobs work on a central model and the PC has the memory, a second Revit opens minimized with a detached copy of it (never saved or synchronized). Jobs read finished work and take pictures there, so your Revit is held only for changes. It opens the copy again after each of your syncs, and closes with your Revit.");
+        page.Children.Add(Place("JobsReaderCopy", _readerCopy));
         page.Children.Add(SubHeading("Synchronize with central"));
         var syncRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         _autoSync.VerticalAlignment = VerticalAlignment.Center;
@@ -1214,6 +1219,7 @@ public sealed class SettingsWindow : Window
         _settings.LifelineAutoSyncMinutes = lifeSyncMinutes;
         _settings.AutoSync = _autoSync.IsChecked == true;
         _settings.JobsGiveWay = _giveWay.IsChecked == true;
+        _settings.JobsReaderCopy = _readerCopy.IsChecked == true;
         _settings.AutopilotResumeWeekly = _autopilotWeekly.IsChecked == true;
         _settings.AutopilotJobBudget = Picked(_apJob, Chat.JobBudget.DefaultPercent);
         _settings.AutopilotFiveHourMax = Picked(_apFive, 90);

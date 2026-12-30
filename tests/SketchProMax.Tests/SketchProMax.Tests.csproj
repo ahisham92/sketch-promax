@@ -84,6 +84,7 @@
     <Compile Include="../../src/SketchProMax/Bridge/McpHttp.cs" Link="McpHttp.cs" />
     <Compile Include="../../src/SketchProMax/Bridge/ConnectorTools.cs" Link="ConnectorTools.cs" />
     <Compile Include="../../src/SketchProMax/Bridge/RevitTargets.cs" Link="RevitTargets.cs" />
+    <Compile Include="../../src/SketchProMax/Bridge/ReaderCopyMath.cs" Link="ReaderCopyMath.cs" />
     <Compile Include="../../src/SketchProMax/Bridge/PdfPartReader.cs" Link="PdfPartReader.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ToolsNote.cs" Link="ToolsNote.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ChatStore.cs" Link="ChatStore.cs" />

@@ -15,10 +15,12 @@ internal static class JobViews
     public static Before? Start(UIApplication app, bool job)
     {
         if (!job) return null;
+        ReaderCopy.LastJobStep = DateTime.UtcNow;
         try
         {
             var uidoc = app.ActiveUIDocument;
             if (uidoc is null) return null;
+            ReaderCopy.Remember(uidoc.Document);
             var watch = "job-step";
             ChangeTracker.Watch(uidoc.Document, watch);
             return new Before(uidoc.GetOpenUIViews().Select(u => u.ViewId.Value).ToList(), uidoc.ActiveView?.Id.Value ?? 0, watch, DateTime.UtcNow);
