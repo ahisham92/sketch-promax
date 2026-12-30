@@ -218,9 +218,11 @@ internal static class JobRecipes
         for (var i = 0; i < steps.Count && i < ShownSteps; i++)
             sb.Append($"{i + 1}. {steps[i].Tool}{(steps[i].What.Length > 0 ? ": " + OneLine(steps[i].What, 120) : "")} [id {r.Key}#{i + 1}]\n");
         if (steps.Count > ShownSteps) sb.Append($"… and {steps.Count - ShownSteps} more (ids {r.Key}#{ShownSteps + 1} to #{steps.Count}).\n");
-        sb.Append("Replay it rather than working it out again: worked_code action=get with a step's id gives its exact input (the code, or the " +
-                  "tool's arguments). Run it again with only what differs changed (ids, levels, names, sizes). Read the model first where the " +
-                  "earlier result may already be there, and skip steps that only looked around.");
+        sb.Append("Replay it rather than working it out again. A code step runs from its id without typing it again: run_revit_code (or " +
+                  "run_revit_query_code) with from=\"" + r.Key + "#N\" and replace=[{\"old\":…,\"new\":…}] for only what differs (berth " +
+                  "numbers, ids, levels, names, sizes); worked_code action=get with a step's id shows its exact input first when you need " +
+                  "to see what to replace, and gives another tool's arguments. Read the model first where the earlier result may already " +
+                  "be there, and skip steps that only looked around.");
         return sb.ToString();
     }
 
