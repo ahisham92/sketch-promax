@@ -458,8 +458,10 @@ internal sealed partial class ChatPane
         if (ChatLease.Take(file))
         {
             _s.HeldNoted = false;
+            if (_s.Elsewhere) TookOver();
             return true;
         }
+        _s.Elsewhere = true;
         if (!_s.HeldNoted)
         {
             _s.HeldNoted = true;
@@ -474,7 +476,35 @@ internal sealed partial class ChatPane
     private void RenewLeases()
     {
         if (_sample || _handedOver) return;
-        foreach (var s in Sessions) ChatLease.Take(ChatStore.PathOf(s.Conv));
+        foreach (var s in Sessions)
+        {
+            if (!ChatLease.Take(ChatStore.PathOf(s.Conv))) s.Elsewhere = true;
+            else if (s.Elsewhere) In(s, TookOver);
+        }
+    }
+
+    /// <summary>
+    /// This window has just taken a chat another Revit window held (that window closed, or let go of it while its version
+    /// was switched): the holder's jobs, as it saved them, become this window's, and the ones it paused for the update or
+    /// cut off carry on here (bug 178, 30 Dec 2026: two windows on one chat; while one switched versions the other took the
+    /// chat and jobs 6, 7 and 11 stayed paused for the update, as neither window sent them on). Once: the lease lets only
+    /// one window take it, and a job sent on is no longer paused.
+    /// </summary>
+    private void TookOver()
+    {
+        _s.Elsewhere = false;
+        _s.HeldNoted = false;
+        if (_sample) return;
+        try
+        {
+            var file = _conv.File;
+            if (file.Length > 0 && System.IO.File.Exists(file) && System.IO.File.GetLastWriteTimeUtc(file) > _conv.SavedStamp && ChatStore.Read(file) is { } theirs)
+                ChatStore.MergeNewer(_conv, theirs, jobsHeldByThem: true);
+        }
+        catch (Exception) { /* this window's copy of the jobs stands */ }
+        Tools.ActivityLog.Note("chat_taken_over", $"{_conv.Title}: this Revit window runs its jobs now");
+        ResumeLeftPaused();
+        JobsChanged();
     }
 
     /// <summary>Revit closing: another window may run these chats' jobs at once.</summary>

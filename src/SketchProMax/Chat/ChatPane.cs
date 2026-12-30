@@ -3560,6 +3560,9 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
             _turn = null;
             CrewCoordinatorDoes(null);
             Save();
+            // The chat stays this Revit's while its next version starts (it renews the same process's lease), so another
+            // window with the chat open doesn't take it in between (bug 178).
+            RenewLeases();
             _handedOver = true;
             ChatHandover.Leave(_conv, _input.Text, _pending.Select(p => p.Path), paneKey: _modelKey, paneTitle: _modelTitle, away: awayFiles);
         }
