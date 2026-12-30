@@ -20,7 +20,10 @@ public sealed class BerthGapsTool : IRevitTool
         "in short steps, keeps every berth's list, and later calls read only what changed. Returns only the differences, " +
         "with a ready task per berth. Read-only.";
     public string PropertiesJson => """
-    { "berths": {"type": "array", "items": {"type": "integer"}, "description": "The berths to check (default: the job's own berths, else every berth). Every berth of the model is compared with."} }
+    {
+      "berths": {"type": "array", "items": {"type": "integer"}, "description": "The berths to check (default: the job's own berths, else every berth). Every berth of the model is compared with."},
+      "inventory": {"type": "boolean", "description": "true: instead of the differences, list each sheet of these berths with its views and, per view, the tags, dimensions, spot levels and text notes it has, by type. From the kept list, so only what changed is read: use it instead of writing code that counts annotations per view or sheet."}
+    }
     """;
     public string[] Required => [];
     public bool ModifiesModel => false;
@@ -41,7 +44,7 @@ public sealed class BerthGapsTool : IRevitTool
         {
             var chat = Bridge.Approvals.Call?.Chat;
             job.ReadsInSteps = true; // the other jobs' calls run between its steps
-            job.Continuation = InSteps(job, chat, berths, from);
+            job.Continuation = InSteps(job, chat, berths, from, args.OptBool("inventory"));
             Bridge.Jobs.Report("Comparing the berths");
             return ToolResult.Ok(new
             {
@@ -51,17 +54,32 @@ public sealed class BerthGapsTool : IRevitTool
         }
         var run = new BerthGaps.Run(doc);
         run.Step(doc, int.MaxValue);
-        return Answer(run.Finish(), run, berths, from, clock.Elapsed);
+        var contents0 = run.Finish();
+        return args.OptBool("inventory") ? Inventory(run, berths, from, clock.Elapsed) : Answer(contents0, run, berths, from, clock.Elapsed);
     }
 
-    private static async Task<ToolResult> InSteps(Bridge.Job job, Bridge.JobControl? chat, List<int> berths, string? from)
+    private static ToolResult Inventory(BerthGaps.Run run, List<int> berths, string? from, TimeSpan took)
+    {
+        var chosen = berths.Count > 0 ? berths : run.Views.Select(v => v.Berth).Distinct().OrderBy(b => b).ToList();
+        return ToolResult.Ok(new
+        {
+            berths = chosen,
+            berthsFrom = from,
+            read = run.Full ? $"every berth read ({run.Read:N0} elements) in {took.TotalSeconds:0} s; kept, so the next call reads only what changed"
+                            : $"only what changed since the last call ({run.Read:N0} elements) in {took.TotalSeconds:0.0} s",
+            sheets = BerthInventoryMath.Sheets(run.Views, run.Notes.Select(n => (n.Owner, n.What)), chosen),
+            note = "Counts are of annotations owned by each view (tags, dimensions, spot levels, text notes), by family and type.",
+        });
+    }
+
+    private static async Task<ToolResult> InSteps(Bridge.Job job, Bridge.JobControl? chat, List<int> berths, string? from, bool inventory)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var (contents, run) = await BerthGaps.InSteps(() => job.CancelRequested || chat?.Halting == true, Bridge.Jobs.Report, ToolName).ConfigureAwait(false);
             if (contents is null || run is null) return ToolResult.Error($"{CancelPoint.Stopped}. The berths were not compared.");
-            return Answer(contents, run, berths, from, clock.Elapsed);
+            return inventory ? Inventory(run, berths, from, clock.Elapsed) : Answer(contents, run, berths, from, clock.Elapsed);
         }
         catch (Exception ex) { return ToolResult.Error($"The berth comparison stopped ({ex.GetType().Name}: {ex.Message})."); }
         finally

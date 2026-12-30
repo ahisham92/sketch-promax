@@ -80,6 +80,7 @@
     <Compile Include="../../src/SketchProMax/Chat/CompanionMath.cs" Link="CompanionMath.cs" />
     <Compile Include="../../src/SketchProMax/Tools/WorkFolderMath.cs" Link="WorkFolderMath.cs" />
     <Compile Include="../../src/SketchProMax/Revit/JobViewsMath.cs" Link="JobViewsMath.cs" />
+    <Compile Include="../../src/SketchProMax/Tools/BerthInventoryMath.cs" Link="BerthInventoryMath.cs" />
     <Compile Include="../../src/SketchProMax/Bridge/McpHttp.cs" Link="McpHttp.cs" />
     <Compile Include="../../src/SketchProMax/Bridge/ConnectorTools.cs" Link="ConnectorTools.cs" />
     <Compile Include="../../src/SketchProMax/Bridge/RevitTargets.cs" Link="RevitTargets.cs" />
