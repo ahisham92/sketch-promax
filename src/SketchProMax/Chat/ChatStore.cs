@@ -149,7 +149,7 @@ internal static class ChatStore
         try
         {
             // Another Revit window with the same chat open (two locals of one central share its key) saved it since this
-            // copy read it: its newer messages and questions are kept, not written over (bug 164).
+            // copy read it: its newer messages and questions are kept, not written over (bug 165).
             if (conversation.File.Length > 0 && conversation.SavedStamp != default && File.Exists(conversation.File)
                 && File.GetLastWriteTimeUtc(conversation.File) > conversation.SavedStamp && Read(conversation.File) is { } theirs)
                 MergeNewer(conversation, theirs);
@@ -184,7 +184,7 @@ internal static class ChatStore
 
     /// <summary>
     /// Adds to <paramref name="mine"/> (in place: the pane holds its lists) the messages and questions that another copy of
-    /// the same chat saved and this one doesn't have, in time order (bug 164). On 30 Dec two Revit windows on locals of one
+    /// the same chat saved and this one doesn't have, in time order (bug 165). On 30 Dec two Revit windows on locals of one
     /// central held one chat; the window that hadn't seen the user's message with the WE drawing could save over it. What
     /// both have stays as this copy holds it. Returns how many were added.
     /// </summary>
