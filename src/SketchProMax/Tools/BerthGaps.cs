@@ -32,6 +32,10 @@ internal static class BerthGaps
         public readonly Dictionary<long, (int Berth, int Series)> Owners = new();
         public readonly List<(int Berth, int Series, string What)> Placed = [];
         public readonly Dictionary<(int Berth, int Series), string> Numbers = new();
+        /// <summary>Each view on a berth sheet: its sheet, name and berth (berth_gaps inventory, bug 193).</summary>
+        public readonly List<BerthInventoryMath.Placed> Views = [];
+        /// <summary>Every annotation kept, by the view that owns it (filled at <see cref="Finish"/>).</summary>
+        public List<BerthCompleteness.Note> Notes { get; private set; } = [];
 
         public Run(Document doc)
         {
@@ -88,6 +92,7 @@ internal static class BerthGaps
         public SubmissionFormatTool.Contents Finish()
         {
             _ledger.Complete = true;
+            Notes = _ledger.Notes.Values.ToList();
             lock (Ledgers) Busy.Remove(_model);
             return new SubmissionFormatTool.Contents(_ledger.Berths(), _ledger.Sheets(Owners, Placed), Numbers);
         }
@@ -139,6 +144,7 @@ internal static class BerthGaps
                 {
                     if (doc.GetElement(id) is not View view) continue;
                     Owners[id.Value] = (at.Berth, at.Series);
+                    Views.Add(new BerthInventoryMath.Placed(at.Berth, sheet.SheetNumber, sheet.Name, id.Value, view.Name, view.ViewType.ToString()));
                     var title = view.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.AsString() is { Length: > 0 } t ? t : view.Name;
                     Placed.Add((at.Berth, at.Series, "view: " + SheetContentMath.General(title)));
                 }
