@@ -56,6 +56,9 @@ public sealed class BridgeServer
         _registry = registry;
         _dispatcher = dispatcher;
         _revitVersion = revitVersion;
+        // The model active in this window, kept at every idle moment, so a caller's switch to the model already active needs
+        // no turn in Revit (bug 185: every outside call switched first and was refused while the jobs' calls ran).
+        RevitDispatcher.Idle += NoteActive;
         // Nobody at the PC (an autopilot overnight): the jobs' calls follow each other with almost no breather.
         JobTurns.SinceInput = Revit.SwitchGate.SinceInput;
         // The chat's calls to a model open in another Revit window: that window doesn't know the chat's jobs, so this one
@@ -105,6 +108,7 @@ public sealed class BridgeServer
     /// </summary>
     public void Stop(bool keepSession = false)
     {
+        RevitDispatcher.Idle -= NoteActive;
         _cts.Cancel();
         IsListening = false;
         if (keepSession) return;
@@ -234,6 +238,15 @@ public sealed class BridgeServer
         catch (ObjectDisposedException) { }
     }
 
+    /// <summary>The title of the model active in this window at Revit's last idle moment (null before the first).</summary>
+    internal static volatile string? ActiveTitle;
+
+    private static void NoteActive(UIApplication app)
+    {
+        try { ActiveTitle = app.ActiveUIDocument?.Document?.Title; }
+        catch (Exception) { /* kept */ }
+    }
+
     // The open models as of the last time Revit answered, for pings that arrive while Revit is busy.
     private volatile object _lastDocuments = Array.Empty<object>();
 
@@ -250,6 +263,7 @@ public sealed class BridgeServer
                     var lookup = _dispatcher.InvokeAsync<object>(app =>
                     {
                         var active = app.ActiveUIDocument?.Document;
+                        ActiveTitle = active?.Title;
                         return app.Application.Documents.Cast<Autodesk.Revit.DB.Document>()
                             .Where(d => !d.IsFamilyDocument && !d.IsLinked && !SketchProMax.Revit.ChangeKeeper.IsKept(d))
                             .Select(d => new { title = d.Title, path = d.PathName, active = active != null && d.Equals(active) })
@@ -268,8 +282,14 @@ public sealed class BridgeServer
                     return JsonSerializer.Serialize(new { ok = true, pid = SessionId, revitVersion = _revitVersion, busy, blocked, documents = _lastDocuments });
 
                 case "activate_document":
-                    if (Jobs.Running is { } busyWith) return Error(Jobs.Busy(busyWith).Text);
                     var wanted = root.GetProperty("title").GetString() ?? "";
+                    // Already the active model (the usual case: the caller chose it once with use_revit_model): nothing to switch,
+                    // so it doesn't wait for Revit and the call goes on to the front of the line (bug 185).
+                    if (ActiveTitle is { } activeNow && string.Equals(activeNow, wanted, StringComparison.OrdinalIgnoreCase))
+                        return JsonSerializer.Serialize(new { ok = true });
+                    if (Jobs.Running is { } busyWith)
+                        return Error($"Switching to '{wanted}' waits until the jobs aren't running in this window: {Jobs.Busy(busyWith).Text} " +
+                                     $"The model active here is '{ActiveTitle ?? "unknown"}'. To hold the jobs, call chat_jobs with action=pause (it needs no turn in Revit).");
                     // Switching documents is only allowed from the external event, not from Idling. Bounded: a Revit that
                     // doesn't take it (a dialog, an edit mode) is reported with the reason rather than left hanging.
                     // Only not being picked up means nothing changed: once Revit has started the switch it runs to the end,

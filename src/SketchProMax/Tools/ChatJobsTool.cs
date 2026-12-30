@@ -32,7 +32,7 @@ public sealed class ChatJobsTool : IRevitTool
         "that links it: give each job its model (model=its title); jobs in different windows really work at once. Not a model change.";
     public string PropertiesJson => """
     {
-      "action": {"type": "string", "enum": ["start", "list", "message", "stop", "ask", "pause", "continue"], "description": "Default list. A job (not the main chat) may use list, ask and message. pause: every job pauses at the end of its current step in Revit (Revit is then free to sync or update); continue: they carry on from there. A Claude outside Revit (the desktop app) may list, start, message, pause and continue, but not stop."},
+      "action": {"type": "string", "enum": ["start", "list", "message", "stop", "ask", "pause", "continue", "update"], "description": "Default list. A job (not the main chat) may use list, ask and message. pause: every job pauses at the end of its current step in Revit (Revit is then free to sync or update); continue: they carry on from there. update: look for a newer Sketch ProMax now and put it in: the jobs pause at the end of their current step, it goes in, and they carry on by themselves. A Claude outside Revit (the desktop app) may list, start, message, pause and continue, but not stop."},
       "question": {"type": "string", "description": "ask (from a job): what you need from that job, e.g. 'the ids of the grids you read'."},
       "forward": {"type": "boolean", "description": "ask: true to also pass the question on when the job is still working; it messages you the answer when its current run ends."},
       "title": {"type": "string", "description": "start: a few words the user sees on the card, e.g. 'Sheets for levels 1-5'."},
@@ -90,22 +90,44 @@ public sealed class ChatJobsTool : IRevitTool
         var limit = ChatJobs.Limit;
         if (action == "list")
             return board is null ? ToolResult.Ok(new { jobs = "No chat is open in the Sketch ProMax pane, so there are no jobs." }) : new ToolResult(board.Describe(limit));
-        if (action is not ("start" or "message" or "stop" or "ask" or "pause" or "continue")) return ToolResult.Error("action is start, list, message, stop, ask, pause or continue.");
+        if (action is not ("start" or "message" or "stop" or "ask" or "pause" or "continue" or "update")) return ToolResult.Error("action is start, list, message, stop, ask, pause, continue or update.");
         // A job working with its teammates: it asks one for what it found, or tells one something.
         if (jobKey is not null && !JobBoard.IsChatKey(jobKey) && board?.FindKey(jobKey) is { } me) return Teamwork(board, me, action, args, jobKey);
         if (action == "ask") return ToolResult.Error("ask is for a job asking another job; the main chat reads a job's report with action=list.");
-        if (!coordinator || board is null)
-            return ToolResult.Error("Jobs run only from the main chat of the Sketch ProMax pane in Revit. Do the work here yourself instead.");
+        // Pause, continue and update hold or free every job of this window, whichever chat they belong to: they need no
+        // board and no turn in Revit, so a Claude outside Revit can always use them (bugs 182, 185).
+        // Put a newer version in now (bug 185): look for it, and once it is downloaded the jobs pause at their next step end
+        // (ChatPane.UpdateTick, without the usual wait), it goes in, and they carry on by themselves.
+        if (action == "update")
+        {
+            Chat.JobPause.UpdateAskedAt = DateTime.UtcNow;
+            App.CheckForUpdatesQuiet();
+            var staged = Update.Updater.Staged;
+            return ToolResult.Ok(new
+            {
+                asked = true, staged,
+                note = staged is not null
+                    ? $"Sketch ProMax {staged} is downloaded: the jobs pause as each finishes its current step (within a minute), it goes in, and they carry on by themselves."
+                    : "Looking for a newer version now. If there is one it is downloaded, then the jobs pause at their next step end, it goes in and they carry on. " +
+                      "Call list in a few minutes to see it.",
+            });
+        }
         // Pause all / Continue, like the button under the message box: needs nothing from Revit, so it works while jobs run (bug 182).
         if (action is "pause" or "continue")
         {
             var said = Chat.ChatPane.PauseFromCall(action == "pause", outside ? "a Claude outside Revit" : "the main chat");
             return said is null ? ToolResult.Error("No chat is open in the Sketch ProMax pane.") : ToolResult.Ok(new { done = true, note = said });
         }
+        // From outside Revit: the chat whose jobs these are, when the pane shows another chat or none (bug 185).
+        var outsideEntry = outside && (board is null || board.OpenCount == 0) ? ChatJobs.Boards.Busiest() : null;
+        if (outsideEntry is not null) board = outsideEntry.Board;
+        void Changed() { if (outsideEntry?.Changed is { } changed) changed(); else ChatJobs.ChangedFor(jobKey); }
+        if (!coordinator || board is null)
+            return ToolResult.Error("Jobs run only from the main chat of the Sketch ProMax pane in Revit. Do the work here yourself instead.");
         // Only the user, or the main chat they talk to, ends a job (bug 169).
         if (outside && action == "stop")
             return ToolResult.Error("A job is stopped only by the user (Stop on its card) or the main chat in Revit. To hold the jobs, use action=pause; to change what one does, message it.");
-        if (!ChatJobs.CoordinatorFor(jobKey))
+        if (outsideEntry is null ? !ChatJobs.CoordinatorFor(jobKey) : !outsideEntry.Coordinator)
             return ToolResult.Error(SimpleChatRefusal);
         if (!ClaudeCli.JobsAvailable)
             return ToolResult.Error("Jobs aren't available right now (the Sketch ProMax connector is older than the add-in, or the chat is switching). Do the work here yourself.");
@@ -113,7 +135,7 @@ public sealed class ChatJobsTool : IRevitTool
         switch (action)
         {
             case "start" when args.Raw.TryGetValue("parts", out var parts) && parts.ValueKind == JsonValueKind.Array && parts.GetArrayLength() > 0:
-                return StartParts(board, parts, (Str(args, "facts") ?? "").Trim(), Str(args, "model"), limit, now, jobKey);
+                return StartParts(board, parts, (Str(args, "facts") ?? "").Trim(), Str(args, "model"), limit, now, jobKey, Changed);
             case "start":
             {
                 var task = (Str(args, "task") ?? "").Trim();
@@ -144,7 +166,7 @@ public sealed class ChatJobsTool : IRevitTool
                     ChatJobs.Assign(job, kind is ChatAuto.Simple or ChatAuto.Everyday or ChatAuto.Hard ? kind : null);
                     JobBoard.SetRevitModel(job, Str(args, "model"));
                 }
-                ChatJobs.ChangedFor(jobKey);
+                Changed();
                 var waiting = board.OpenCount > JobBoard.ClampLimit(limit);
                 var free = Math.Max(0, JobBoard.ClampLimit(limit) - board.OpenCount);
                 return ToolResult.Ok(new
@@ -166,7 +188,7 @@ public sealed class ChatJobsTool : IRevitTool
                 if (number is null || text.Length == 0) return ToolResult.Error("Give the job's number in 'job' and what to tell it in 'text'.");
                 var sent = board.Message(number.Value, text, now, fromUser: false);
                 if (sent == JobBoard.Delivery.NotFound) return ToolResult.Error($"There is no job {number}. " + board.Describe(limit));
-                ChatJobs.ChangedFor(jobKey);
+                Changed();
                 return ToolResult.Ok(new
                 {
                     job = number, sent = true,
@@ -187,7 +209,7 @@ public sealed class ChatJobsTool : IRevitTool
                                             "is no longer wanted: a job that is slow, waits for Revit or was cut off carries on by itself.");
                 var was = board.Stop(number.Value, now, "the main chat stopped it: " + JobBoard.OneLine(reason, 160));
                 if (was is null) return ToolResult.Error($"There is no job {number}. " + board.Describe(limit));
-                ChatJobs.ChangedFor(jobKey);
+                Changed();
                 return ToolResult.Ok(new
                 {
                     job = number,
@@ -201,7 +223,7 @@ public sealed class ChatJobsTool : IRevitTool
     }
 
     /// <summary>start with parts: one job per part, all at once (they are separate work, so none is refused as a follow-up).</summary>
-    private static ToolResult StartParts(JobBoard board, JsonElement parts, string facts, string? model, int limit, DateTime now, string? jobKey)
+    private static ToolResult StartParts(JobBoard board, JsonElement parts, string facts, string? model, int limit, DateTime now, string? jobKey, Action? changed = null)
     {
         var list = parts.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Object).Select(p => (
             Title: Prop(p, "title"), Task: JobBoard.WithDoneWhen(Prop(p, "task"), Prop(p, "done_when")), Kind: Prop(p, "kind").ToLowerInvariant(), Model: Prop(p, "model") is { Length: > 0 } m ? m : model ?? ""))
@@ -225,7 +247,7 @@ public sealed class ChatJobsTool : IRevitTool
             }
             started.Add(new { job = job.Number, title = job.Title, model = ChatAuto.ModelLabel(job.Model), revit_model = job.RevitModel.Length > 0 ? job.RevitModel : null });
         }
-        ChatJobs.ChangedFor(jobKey);
+        if (changed is not null) changed(); else ChatJobs.ChangedFor(jobKey);
         var waiting = Math.Max(0, board.OpenCount - JobBoard.ClampLimit(limit));
         return ToolResult.Ok(new
         {

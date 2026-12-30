@@ -436,7 +436,7 @@ public sealed class App : IExternalApplication
     }
 
     /// <summary>How often updates are looked for while Revit stays open, by any Revit window (they share the last check).</summary>
-    internal static readonly TimeSpan CheckEvery = TimeSpan.FromHours(1);
+    internal static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(15);
 
     /// <summary>
     /// How often the loop looks at the clock. Not one long hourly wait: a timer stands still while Windows sleeps, so a
@@ -473,6 +473,14 @@ public sealed class App : IExternalApplication
             try { await Task.Delay(LoopTick, stop).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
+    }
+
+    /// <summary>chat_jobs action=update: looks for a newer version now, quietly, and downloads it (bug 185). Any thread.</summary>
+    internal static void CheckForUpdatesQuiet()
+    {
+        if (UpdateProgress.Current is { } running && !running.Snapshot.IsFinal && running.Snapshot.Stage != UpdateStage.Idle) return;
+        var token = _life?.Token ?? CancellationToken.None;
+        _ = Task.Run(() => RunUpdateAsync(force: true, interactive: false, token));
     }
 
     /// <summary>The ribbon's Check now: runs in the background with the update window open from the start.</summary>
