@@ -865,7 +865,11 @@ public sealed class BridgeServer
             {
                 ct.ThrowIfCancellationRequested();
                 // The user answers in the chat or changes the model by hand: no job call starts until they pause (Revit.GiveWay, bug 180).
-                var userFirst = Revit.GiveWay.Now();
+                // Paused from the Sketch ProMax window (all jobs, or the jobs using this Revit; bug 187): read off Revit's
+                // thread, so it works while Revit is held. The call just waits; its turn-wait clock doesn't run meanwhile.
+                var heldHere = Chat.Companion.HoldsHere;
+                if (heldHere) started = DateTime.UtcNow;
+                var userFirst = heldHere || Revit.GiveWay.Now();
                 if (userFirst && !givingWay)
                 {
                     givingWay = waited = true;
