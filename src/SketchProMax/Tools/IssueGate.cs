@@ -163,7 +163,8 @@ internal static class IssueGate
         private string? KeyNow(Document doc, int i) => IssueGateReuse.Key(Run.ModelKey, Revit.ChangeTracker.Version(doc), IssueGateMath.Tools[i], i switch
         {
             1 => [(spec, Written(spec))],
-            2 => [(boq, Written(boq))],
+            // The overlap search looks in the sheets' plan areas (bug 177), so the sheets are part of what it read.
+            2 => [(boq, Written(boq)), ("sheets:" + string.Join(",", Run.Sheets.Select(s => s.Number).OrderBy(n => n, StringComparer.Ordinal)), null)],
             // check_model also reads the exceptions saved for this model (check_model save_exceptions).
             3 => [(CheckModelTool.ExceptionsFile(doc), Written(CheckModelTool.ExceptionsFile(doc)))],
             _ => [],
@@ -241,7 +242,8 @@ internal static class IssueGate
                 if (r.IsError) { Ran(t.Name, r, null); return true; }
                 _boqFound = t.Found ?? [];
                 _boqNote = file is null ? "double counting only (no BOQ file)" : null;
-                _overlaps = DoubleCounting.Start(doc);
+                // Only where the sheets' plans look (bug 177): the issue of one berth searched every berth's concrete.
+                _overlaps = DoubleCounting.Start(doc, DoubleCounting.SheetAreas(doc, Run.Sheets.Select(s => s.Id)));
                 if (budgetMs > 0) return false; // the first part of the search in the next call
             }
             var done = _overlaps.Advance(budgetMs);
@@ -252,8 +254,9 @@ internal static class IssueGate
             }
             var found = _boqFound.Concat(_overlaps.Findings(t.Name)).ToList();
             var skipped = _overlaps.SkippedInPlace > 0 ? $"{_overlaps.SkippedInPlace} in-place element(s) not checked for overlap" : null;
+            var area = _overlaps.OutsideArea > 0 ? $"double counting looked where these sheets' plans show ({_overlaps.Count} concrete elements; {_overlaps.OutsideArea} elsewhere in the model left out)" : null;
             _overlaps = null;
-            Ran(t.Name, ToolResult.Ok(new { }), found, string.Join("; ", new[] { _boqNote, skipped }.Where(x => x is not null)) is { Length: > 0 } n ? n : null);
+            Ran(t.Name, ToolResult.Ok(new { }), found, string.Join("; ", new[] { _boqNote, skipped, area }.Where(x => x is not null)) is { Length: > 0 } n ? n : null);
             return true;
         }
 

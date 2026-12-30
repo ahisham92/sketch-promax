@@ -888,16 +888,53 @@ internal sealed class DoubleCounting
 
     private DoubleCounting(Document doc, List<Element> concrete) { _doc = doc; _concrete = concrete; }
 
-    /// <summary>Collects the concrete (cheap: no geometry yet). On Revit's thread.</summary>
-    public static DoubleCounting Start(Document doc)
+    /// <summary>Concrete elements left out because they are outside the areas asked for.</summary>
+    public int OutsideArea;
+
+    /// <summary>
+    /// Collects the concrete (cheap: no geometry yet). On Revit's thread. <paramref name="areas"/>: plan boxes (model
+    /// coordinates, X and Y) to look in, the sheets' plans of an issue (bug 177: the issue check of one berth's sheets
+    /// searched the whole port model, 4.5 minutes a run); an element is looked from when its box meets one, and its
+    /// overlaps are found with any concrete, inside or not. Null: the whole model.
+    /// </summary>
+    public static DoubleCounting Start(Document doc, IReadOnlyList<(XYZ Min, XYZ Max)>? areas = null)
     {
         var cats = new[] { BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Floors, BuiltInCategory.OST_Walls, BuiltInCategory.OST_StructuralFoundation };
         var concrete = cats.SelectMany(c => new FilteredElementCollector(doc).OfCategory(c).WhereElementIsNotElementType())
             .Where(e => e.get_BoundingBox(null) != null && Measure.MaterialName(doc, e).IndexOf("concrete", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         var skipped = concrete.Count(InPlace.Is);
-        var dc = new DoubleCounting(doc, concrete.Where(e => !InPlace.Is(e)).ToList()) { SkippedInPlace = skipped };
+        var looked = concrete.Where(e => !InPlace.Is(e)).ToList();
+        var inside = areas is null ? looked : looked.Where(e => e.get_BoundingBox(null) is { } b && areas.Any(a => Meets(b.Min, b.Max, a.Min, a.Max))).ToList();
+        var dc = new DoubleCounting(doc, inside) { SkippedInPlace = skipped, OutsideArea = looked.Count - inside.Count };
         foreach (var e in concrete) { var b = e.get_BoundingBox(null); dc._index.Add(e, b.Min, b.Max); }
         return dc;
+    }
+
+    /// <summary>True when two boxes meet in plan (X and Y; any height).</summary>
+    internal static bool Meets(XYZ aMin, XYZ aMax, XYZ bMin, XYZ bMax) =>
+        aMin.X <= bMax.X && aMax.X >= bMin.X && aMin.Y <= bMax.Y && aMax.Y >= bMin.Y;
+
+    /// <summary>
+    /// The plan areas the sheets show: each plan view placed on them, by its crop (in model coordinates). Null when one
+    /// of them shows the whole model (a plan with no crop) or no plan is placed: then everything is looked at.
+    /// </summary>
+    public static List<(XYZ Min, XYZ Max)>? SheetAreas(Document doc, IEnumerable<long> sheetIds)
+    {
+        var boxes = new List<(XYZ, XYZ)>();
+        foreach (var id in sheetIds)
+        {
+            if (doc.GetElement(new ElementId(id)) is not ViewSheet sheet) return null;
+            foreach (var viewId in sheet.GetAllPlacedViews())
+            {
+                if (doc.GetElement(viewId) is not View v || v.IsTemplate
+                    || v.ViewType is not (ViewType.FloorPlan or ViewType.EngineeringPlan or ViewType.CeilingPlan or ViewType.AreaPlan)) continue;
+                if (!v.CropBoxActive || v.CropBox is not { } crop) return null;
+                var t = crop.Transform;
+                var corners = new[] { crop.Min, crop.Max, new XYZ(crop.Min.X, crop.Max.Y, crop.Min.Z), new XYZ(crop.Max.X, crop.Min.Y, crop.Min.Z) }.Select(p => t.OfPoint(p)).ToList();
+                boxes.Add((new XYZ(corners.Min(p => p.X), corners.Min(p => p.Y), 0), new XYZ(corners.Max(p => p.X), corners.Max(p => p.Y), 0)));
+            }
+        }
+        return boxes.Count > 0 ? boxes : null;
     }
 
     private Solid? SolidOf(Element e)
