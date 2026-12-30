@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace SketchProMax.Chat;
 
@@ -23,6 +24,8 @@ internal sealed class RoutineRun
     public int Job { get; set; }
     /// <summary>The model it ran on.</summary>
     public string Model { get; set; } = "";
+    /// <summary>It ended with a problem that wasn't the routine's own (the network, the sign-in, the plan's limit, Revit or the model closed): it doesn't count towards turning the routine off.</summary>
+    public bool NotItsFault { get; set; }
 }
 
 /// <summary>
@@ -47,6 +50,11 @@ internal sealed class Routine
     public DateTime LastDue { get; set; }
     /// <summary>Its runs, latest first, at most <see cref="Routines.MaxRuns"/>.</summary>
     public List<RoutineRun> Runs { get; set; } = [];
+    /// <summary>Runs in a row that ended with a problem of its own (<see cref="Routines.FailLimit"/> turns it off); a run that is done starts it at 0 again.</summary>
+    public int Failures { get; set; }
+    /// <summary>Why it turned itself off after <see cref="Routines.FailLimit"/> failed runs in a row; "" when it didn't (switching it On clears it).</summary>
+    public string TurnedOff { get; set; } = "";
+    public DateTime TurnedOffAt { get; set; }
 }
 
 /// <summary>
@@ -57,6 +65,9 @@ internal sealed class Routine
 internal static class Routines
 {
     public const int MaxRuns = 30;
+
+    /// <summary>Runs in a row that end with a problem of the routine's own before it turns itself off and says so.</summary>
+    public const int FailLimit = 3;
 
     /// <summary>A run more than this late is a catch-up (it says so).</summary>
     public static readonly TimeSpan Late = TimeSpan.FromMinutes(15);
@@ -176,14 +187,70 @@ internal static class Routines
     }
 
     /// <summary>The run that job <paramref name="job"/> of chat <paramref name="chatId"/> is, ended: its state and report. False when none.</summary>
-    public static bool Ended(List<Routine> routines, string routineId, string chatId, int job, string state, string summary, DateTime nowUtc)
+    public static bool Ended(List<Routine> routines, string routineId, string chatId, int job, string state, string summary, DateTime nowUtc) =>
+        Ended(routines, routineId, chatId, job, state, summary, nowUtc, out _);
+
+    /// <summary>
+    /// As above; <paramref name="turnedOff"/> is the routine when this run was its <see cref="FailLimit"/>th failure in a
+    /// row of its own, so it turned itself off (On false, <see cref="Routine.TurnedOff"/> says why), else null. Done
+    /// starts the count again; stopped (by the user, Pause all, an update, its budget) and a problem that isn't its own
+    /// (<see cref="NotItsFault"/>) leave it as it is. A run that ends twice (a check after it) is counted once.
+    /// </summary>
+    public static bool Ended(List<Routine> routines, string routineId, string chatId, int job, string state, string summary, DateTime nowUtc, out Routine? turnedOff)
     {
-        var run = routines.FirstOrDefault(r => r.Id == routineId)?.Runs.FirstOrDefault(r => r.ChatId == chatId && r.Job == job);
-        if (run is null) return false;
+        turnedOff = null;
+        var routine = routines.FirstOrDefault(r => r.Id == routineId);
+        var run = routine?.Runs.FirstOrDefault(r => r.ChatId == chatId && r.Job == job);
+        if (routine is null || run is null) return false;
+        var counted = run.State is JobBoard.Done or JobBoard.Failed;
         run.State = state;
         run.Summary = summary.Trim();
         run.Ended = nowUtc;
+        run.NotItsFault = state == JobBoard.Failed && NotItsFault(run.Summary);
+        if (state == JobBoard.Done) routine.Failures = 0; // also a failed run that was sent on and then finished
+        if (counted) return true;
+        else if (state == JobBoard.Failed && !run.NotItsFault && ++routine.Failures >= FailLimit && routine.On)
+        {
+            routine.On = false;
+            routine.TurnedOffAt = nowUtc;
+            routine.TurnedOff = $"Its last {routine.Failures} runs ended with a problem (latest: {Short(run.Summary, 200)}).";
+            turnedOff = routine;
+        }
         return true;
+    }
+
+    /// <summary>Switched On by the user: it starts with a clean count.</summary>
+    public static void SwitchedOn(Routine routine)
+    {
+        routine.On = true;
+        routine.Failures = 0;
+        routine.TurnedOff = "";
+    }
+
+    /// <summary>
+    /// A problem that isn't the routine's own, so the same task would work another time: the network or office web filter
+    /// blocked it, the sign-in expired, the plan's usage limit was reached, Revit or the model was closed, Claude Code
+    /// couldn't start, or Sketch ProMax was updating. These never turn a routine off.
+    /// </summary>
+    public static bool NotItsFault(string summary) =>
+        SignInHealth.LooksBlocked(summary) || SignInHealth.IsNetBlocked(summary) || SignInHealth.LooksExpired(summary) ||
+        Regex.IsMatch(summary ?? "",
+            @"usage limit|rate limit|limit reached|out of (extra )?usage|overloaded|" +
+            @"sign-?in expired|sign in again|not (logged|signed) in|" +
+            @"revit (was |is )?(closed|not running|isn't running|stopped responding)|revit closed|" +
+            @"no (revit )?model (is )?open|(the )?model (was |is )?closed|open a model first|couldn't reach revit|" +
+            @"^it couldn't start\b|while sketch promax updates",
+            RegexOptions.IgnoreCase);
+
+    /// <summary>What the user is told (chat and phone) when a routine turned itself off.</summary>
+    public static string TurnedOffNote(Routine routine) =>
+        $"Routine \"{routine.Name}\" turned itself off. {routine.TurnedOff} Runs stopped by the internet, the sign-in, the plan's " +
+        "limit or Revit being closed don't count. Fix the cause, then switch it On again in New chat › Routines.";
+
+    private static string Short(string text, int max)
+    {
+        var line = Regex.Replace((text ?? "").Trim(), @"\s+", " ");
+        return line.Length <= max ? line : line.Substring(0, max).TrimEnd() + "…";
     }
 
     /// <summary>A run's line in the history: "Thu 30 Oct 02:00 · Done · caught up 08:12 · …".</summary>
@@ -193,7 +260,7 @@ internal static class Routines
         sb.Append(" · ").Append(run.State switch
         {
             JobBoard.Done => "Done",
-            JobBoard.Failed => "Ended with a problem",
+            JobBoard.Failed => run.NotItsFault ? "Ended with a problem (not counted: not the routine's own)" : "Ended with a problem",
             JobBoard.Stopped => "Stopped",
             _ => "Running",
         });

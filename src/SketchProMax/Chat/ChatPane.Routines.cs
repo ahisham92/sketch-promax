@@ -107,10 +107,30 @@ internal sealed partial class ChatPane
             try
             {
                 var list = Routines.Load(folder);
-                if (Routines.Ended(list, id, chat, number, state, summary, DateTime.UtcNow)) Routines.Save(folder, list);
+                if (!Routines.Ended(list, id, chat, number, state, summary, DateTime.UtcNow, out var off)) return;
+                Routines.Save(folder, list);
+                if (off is not null) Dispatcher.BeginInvoke(new Action(() => RoutineTurnedOff(off)));
             }
             catch (Exception) { /* the history keeps "running" for that run */ }
         });
+    }
+
+    /// <summary>
+    /// A routine failed <see cref="Routines.FailLimit"/> runs in a row of its own and turned itself off: the user is told
+    /// in the chat, on the status line and on the phone, so it doesn't fail again every night unseen.
+    /// </summary>
+    private void RoutineTurnedOff(Routine routine)
+    {
+        try
+        {
+            var text = Routines.TurnedOffNote(routine);
+            Tools.ActivityLog.Note("routine_off", $"{routine.Name}: {routine.TurnedOff}");
+            Note(text);
+            Status(text, spin: false);
+            _ = AskUser.SendUpdateAsync(text, PhoneTopic);
+            Save();
+        }
+        catch (Exception) { /* the Routines window still shows it off, with why */ }
     }
 
     /// <summary>The Routines window: add, edit, switch off and run routines, and see each one's runs.</summary>
