@@ -1635,7 +1635,7 @@ public sealed class TrimMatchlinesTool : IRevitTool
         catch (Autodesk.Revit.Exceptions.ApplicationException) { return false; }
     }
 
-    private static Sketch? SketchOf(Document doc, Element ml) =>
+    internal static Sketch? SketchOf(Document doc, Element ml) =>
         ml.GetDependentElements(new ElementClassFilter(typeof(Sketch))).Select(doc.GetElement).OfType<Sketch>().FirstOrDefault();
 
     /// <summary>Detail lines this tool drew for a matchline in a view: marked in Comments, or lying on the matchline in the matchline style.</summary>
