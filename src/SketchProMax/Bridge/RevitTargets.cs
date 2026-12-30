@@ -91,6 +91,12 @@ internal sealed class RevitTargets
     /// </summary>
     public static Func<string, string, string, string?>? StartFromFor;
 
+    /// <summary>
+    /// A code call's from/replace turned into the kept code it names (KeptRun, bug 170): the arguments to send on, or an
+    /// error text when nothing can run. Set by the add-in, where the library is; null (left as sent) elsewhere.
+    /// </summary>
+    public static Func<string, IDictionary<string, JsonElement>?, (IDictionary<string, JsonElement>? Arguments, string? Error)>? ExpandFrom;
+
     // Code calls already held once to build on kept code (by their code): sent again, they run.
     private readonly HashSet<string> _builtOn = new(StringComparer.Ordinal);
 
@@ -156,6 +162,20 @@ internal sealed class RevitTargets
 
         // Runs here, without Revit: a part of a large PDF read by its own chat.
         if (name == PdfPartReader.ToolName) return await PdfPartReader.CallAsync(arguments, _caller.Claude, _caller.Model, ct).ConfigureAwait(false);
+
+        // Kept code run by its id: put together here, so the hold, the approval and the log all see the code that runs.
+        if (ExpandFrom is { } expand && arguments is not null && arguments.ContainsKey("from"))
+        {
+            var (expanded, error) = expand(name, arguments);
+            if (error is not null) return Text(error, true);
+            if (!ReferenceEquals(expanded, arguments) && expanded is not null && expanded.TryGetValue("code", out var kc) && kc.GetString() is { Length: > 0 } keptCode)
+            {
+                // It is built on kept code by definition: never held to look first or to build on kept code.
+                _looked = true;
+                lock (_builtOn) _builtOn.Add(keptCode);
+                arguments = expanded;
+            }
+        }
 
         if (HoldFirstCode(name, arguments) is { } held) return Text(held, true);
 

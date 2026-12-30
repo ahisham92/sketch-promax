@@ -56,7 +56,7 @@ internal static class WorkedCodeTests
 
         var jobHint = WorkedCode.JobHint(list, "Piles between tie rods: move the piles to the middle between the tie rods on Berth 9");
         check("job (bug 127): a job's task gets the kept code for its kind of work, and nothing when nothing is alike",
-            jobHint.Contains("Move the selected piles between the tie rods") && jobHint.Contains("worked_code (action=get, id)") && jobHint.Contains("action=find")
+            jobHint.Contains("Move the selected piles between the tie rods") && jobHint.Contains("from=the id") && jobHint.Contains("worked_code action=get") && jobHint.Contains("action=find")
             && WorkedCode.JobHint(list, "export the sheets to PDF").Length == 0, jobHint);
 
         var ready = new List<WorkedCode.ReadyTool>

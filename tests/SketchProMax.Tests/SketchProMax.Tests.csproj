@@ -60,6 +60,7 @@
     <Compile Include="../../src/SketchProMax/Tools/CodeRepeats.cs" Link="CodeRepeats.cs" />
     <Compile Include="../../src/SketchProMax/Tools/WorkedCode.cs" Link="WorkedCode.cs" />
     <Compile Include="../../src/SketchProMax/Tools/JobRecipes.cs" Link="JobRecipes.cs" />
+    <Compile Include="../../src/SketchProMax/Tools/KeptRun.cs" Link="KeptRun.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SubmissionFormatMath.cs" Link="SubmissionFormatMath.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SubmissionPlanMath.cs" Link="SubmissionPlanMath.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SubmissionFormatKept.cs" Link="SubmissionFormatKept.cs" />

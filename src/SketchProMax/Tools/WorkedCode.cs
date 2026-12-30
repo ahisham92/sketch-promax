@@ -318,7 +318,8 @@ internal static class WorkedCode
         if (found.Count == 0) return "";
         return "\n\nCode that already worked for this kind of work is kept on this PC:\n" +
                string.Join("\n", found.Select(m => "- " + Line(m.Entry))) +
-               "\nStart from it: worked_code (action=get, id) and adapt it. Where it falls short, fix that code and run the fixed one " +
+               "\nStart from it: run it from its id (run_revit_code or run_revit_query_code with from=the id and replace=[{old,new}] " +
+               "for what differs; worked_code action=get shows the code). Where it falls short, fix that code and run the fixed one " +
                "(the fix is kept for next time) rather than starting over. Write new code only for what none of these does, and " +
                "before writing any, try worked_code (action=find) with what you need.";
     }
@@ -418,7 +419,8 @@ internal static class WorkedCode
         return "Not run yet. Kept code already did this kind of work" + (alike > 0 ? $" (its code is about {Math.Round(alike * 100)}% the same as yours)" : "") +
                ": " + Line(e) + ".\nBuild on it: take this code and change only " +
                "what differs (element ids, levels, names, sizes, one more filter), then send that. Changing little keeps what " +
-               "already worked and fails less. If it truly can't be adapted, send your own call again unchanged and it runs.\n\n" + code;
+               "already worked and fails less. Quickest: send from=\"" + e.Id + "\" with replace=[{\"old\":…,\"new\":…}] for what " +
+               "differs instead of typing the code. If it truly can't be adapted, send your own call again unchanged and it runs.\n\n" + code;
     }
 
     /// <summary>A ready-made (learned) tool on this PC, as far as matching a job's task to it goes.</summary>

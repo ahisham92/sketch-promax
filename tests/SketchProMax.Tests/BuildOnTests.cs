@@ -111,7 +111,7 @@ internal static class BuildOnTests
         var hint = JobRecipes.Hint(recipes[0], steps);
         check("replay (bug 135): the hint names the earlier job, each step with its id, and says to replay with only what differs changed",
             hint.Contains("Berth 9 pile heads") && hint.Contains("passed its check") && hint.Contains("2. run_revit_code: Lower the pile heads to the soffit [id k1#2]")
-            && hint.Contains("worked_code action=get") && hint.Contains("only what differs changed"), hint);
+            && hint.Contains("worked_code action=get") && hint.Contains("from=\"k1#N\"") && hint.Contains("only what differs"), hint);
         check("replay (bug 135): finished jobs are remembered as they end and from every saved chat once, and a new job gets the replay",
             File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs")).Contains("SketchProMax.Tools.JobRecipes.Remember(job.Key, job.Title, job.Task, JobSessions.Get(JobsFolder(_conv), job.Key), job.PassedAt > DateTime.MinValue, now, _conv.Key)")
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs")).Contains("SketchProMax.Tools.JobRecipes.HintFor(job.Title, job.Task, job.Key, _conv.Key)")

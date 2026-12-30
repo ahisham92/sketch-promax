@@ -26,15 +26,19 @@ public abstract class RevitCodeToolBase : IRevitTool
 
     public virtual string PropertiesJson => """
     {
-      "code": {"type": "string", "description": "C# method body. Variables available: app (UIApplication), uidoc (UIDocument), doc (Document), log (StringBuilder for notes). Must end with a return statement; return counts, ids or small anonymous objects, not Revit elements. Namespaces imported: System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB (+ .Architecture, .Structure, .Mechanical, .Plumbing, .Electrical), Autodesk.Revit.UI. Lengths are in feet (Revit internal units); convert with UnitUtils."},
-      "description": {"type": "string", "description": "What the code does, in a few words. Shown to the user and used as the Undo name."}
+      "code": {"type": "string", "description": "C# method body (or leave it out and give from). Variables available: app (UIApplication), uidoc (UIDocument), doc (Document), log (StringBuilder for notes). Must end with a return statement; return counts, ids or small anonymous objects, not Revit elements. Namespaces imported: System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB (+ .Architecture, .Structure, .Mechanical, .Plumbing, .Electrical), Autodesk.Revit.UI. Lengths are in feet (Revit internal units); convert with UnitUtils."},
+      "description": {"type": "string", "description": "What the code does, in a few words. Shown to the user and used as the Undo name."},
+      "from": {"type": "string", "description": "Instead of code: the id of kept code that already did this work (worked_code, or the id in a note), or a step of a job done before (key#N). Sketch ProMax runs that code with replace applied, so nothing is typed out again."},
+      "replace": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}, "description": "With from: exact pieces of the kept code to change, each {old, new} (berth numbers, element ids, levels, names, sizes). Every old must be in the code, or nothing runs. Leave out to run it as it is."}
     }
     """;
 
-    public string[] Required => ["code", "description"];
+    public string[] Required => ["description"];
 
     protected static readonly string CodeGuidance =
         " Write a C# method body using the Revit API of the running Revit version. Use dedicated tools first when one fits; " +
+        "when kept code (worked_code) or a step of a job done before already did this work, don't type it again: send from=its id and " +
+        "replace=[{old,new}] for only what differs, and it runs. " +
         "use this for anything they can't do. If compilation fails, the errors come back with line numbers so you can fix and retry. " +
         "Big models (tens of thousands of elements): never collect a whole class or category unfiltered (all CurveElements includes every " +
         "sketch line and can freeze Revit for minutes); filter by category AND view, level or BoundingBoxIntersectsFilter/" +
@@ -56,8 +60,27 @@ public abstract class RevitCodeToolBase : IRevitTool
         "kept. Do the work in smaller steps: fewer elements per call (for example 50 to 200), one call after another, each finishing well " +
         "under a minute, and keep any whole-model collection filtered.";
 
-    public virtual ToolResult Execute(UIApplication app, ToolArgs args) =>
-        Counted(app, RunScript(app, args.String("code"), args.String("description"), ModifiesModel, new Dictionary<string, object?>(), capSeconds: CapSeconds), args);
+    public virtual ToolResult Execute(UIApplication app, ToolArgs args)
+    {
+        if (WithKept(args, out var error) is not { } a) return ToolResult.Error(error!);
+        return Counted(app, RunScript(app, a.String("code"), a.String("description"), ModifiesModel, new Dictionary<string, object?>(), capSeconds: CapSeconds), a);
+    }
+
+    /// <summary>
+    /// The call with from/replace turned into the kept code to run (KeptRun, bug 170), for callers that didn't do it on
+    /// the way (the chat's own connection does it before the call reaches Revit). null: nothing to run, and why.
+    /// </summary>
+    protected static ToolArgs? WithKept(ToolArgs args, out string? error)
+    {
+        error = null;
+        if (!args.Raw.ContainsKey("from")) return args;
+        var sent = args.Raw.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        var expanded = KeptRun.Arguments("run_revit_code", sent, out error, KeptRun.Kept, KeptRun.Step);
+        if (error is not null) return null;
+        if (expanded is null || !expanded.TryGetValue("code", out var c) || c.ValueKind != JsonValueKind.String || (c.GetString() ?? "").Trim().Length == 0)
+        { error = "Give code, or from = a kept code's id (worked_code) with replace for what differs."; return null; }
+        return new ToolArgs(expanded.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal));
+    }
 
     /// <summary>The same code written again and again: the third time it worked, it is saved as a tool of its own (CodeRepeats).</summary>
     /// <summary>
@@ -268,15 +291,20 @@ public sealed class RunRevitQueryCodeTool : RevitCodeToolBase
 
     public override string PropertiesJson => """
     {
-      "code": {"type": "string", "description": "C# method body. Variables available: app (UIApplication), uidoc (UIDocument), doc (Document), log (StringBuilder for notes). Must end with a return statement; return counts, ids or small anonymous objects, not Revit elements. Namespaces imported: System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB (+ .Architecture, .Structure, .Mechanical, .Plumbing, .Electrical), Autodesk.Revit.UI. Lengths are in feet (Revit internal units); convert with UnitUtils."},
+      "code": {"type": "string", "description": "C# method body (or leave it out and give from). Variables available: app (UIApplication), uidoc (UIDocument), doc (Document), log (StringBuilder for notes). Must end with a return statement; return counts, ids or small anonymous objects, not Revit elements. Namespaces imported: System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB (+ .Architecture, .Structure, .Mechanical, .Plumbing, .Electrical), Autodesk.Revit.UI. Lengths are in feet (Revit internal units); convert with UnitUtils."},
       "description": {"type": "string", "description": "What the code does, in a few words."},
-      "own_transactions": {"type": "boolean", "description": "Default false. true: no transaction is opened for you (needed for EditFamily); open your own. Everything is still rolled back at the end."}
+      "own_transactions": {"type": "boolean", "description": "Default false. true: no transaction is opened for you (needed for EditFamily); open your own. Everything is still rolled back at the end."},
+      "from": {"type": "string", "description": "Instead of code: the id of kept code that already did this work (worked_code, or the id in a note), or a step of a job done before (key#N). Sketch ProMax runs that code with replace applied, so nothing is typed out again."},
+      "replace": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}, "description": "With from: exact pieces of the kept code to change, each {old, new} (berth numbers, element ids, levels, names, sizes). Every old must be in the code, or nothing runs. Leave out to run it as it is."}
     }
     """;
 
-    public override ToolResult Execute(UIApplication app, ToolArgs args) =>
-        Counted(app, RunScript(app, args.String("code"), args.String("description"), false, new Dictionary<string, object?>(), args.OptBool("own_transactions"),
-            CapSeconds), args);
+    public override ToolResult Execute(UIApplication app, ToolArgs args)
+    {
+        if (WithKept(args, out var error) is not { } a) return ToolResult.Error(error!);
+        return Counted(app, RunScript(app, a.String("code"), a.String("description"), false, new Dictionary<string, object?>(), a.OptBool("own_transactions"),
+            CapSeconds), a);
+    }
 }
 
 public sealed class RunRevitCodeTool : RevitCodeToolBase
@@ -293,15 +321,20 @@ public sealed class RunRevitCodeTool : RevitCodeToolBase
 
     public override string PropertiesJson => """
     {
-      "code": {"type": "string", "description": "C# method body. Variables available: app (UIApplication), uidoc (UIDocument), doc (Document), log (StringBuilder for notes). Must end with a return statement; return counts, ids or small anonymous objects, not Revit elements. Namespaces imported: System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB (+ .Architecture, .Structure, .Mechanical, .Plumbing, .Electrical), Autodesk.Revit.UI. Lengths are in feet (Revit internal units); convert with UnitUtils."},
+      "code": {"type": "string", "description": "C# method body (or leave it out and give from). Variables available: app (UIApplication), uidoc (UIDocument), doc (Document), log (StringBuilder for notes). Must end with a return statement; return counts, ids or small anonymous objects, not Revit elements. Namespaces imported: System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB (+ .Architecture, .Structure, .Mechanical, .Plumbing, .Electrical), Autodesk.Revit.UI. Lengths are in feet (Revit internal units); convert with UnitUtils."},
       "description": {"type": "string", "description": "What the code does, in a few words. Shown to the user and used as the Undo name."},
-      "own_transactions": {"type": "boolean", "description": "Default false. true: no transaction is opened for you; the code opens and commits its own (required for StairsEditScope). All of it is still one Undo step and is rolled back if the code throws."}
+      "own_transactions": {"type": "boolean", "description": "Default false. true: no transaction is opened for you; the code opens and commits its own (required for StairsEditScope). All of it is still one Undo step and is rolled back if the code throws."},
+      "from": {"type": "string", "description": "Instead of code: the id of kept code that already did this work (worked_code, or the id in a note), or a step of a job done before (key#N). Sketch ProMax runs that code with replace applied, so nothing is typed out again."},
+      "replace": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}, "description": "With from: exact pieces of the kept code to change, each {old, new} (berth numbers, element ids, levels, names, sizes). Every old must be in the code, or nothing runs. Leave out to run it as it is."}
     }
     """;
 
-    public override ToolResult Execute(UIApplication app, ToolArgs args) =>
-        Counted(app, RunScript(app, args.String("code"), args.String("description"), ModifiesModel, new Dictionary<string, object?>(),
-            args.OptBool("own_transactions"), CapSeconds), args);
+    public override ToolResult Execute(UIApplication app, ToolArgs args)
+    {
+        if (WithKept(args, out var error) is not { } a) return ToolResult.Error(error!);
+        return Counted(app, RunScript(app, a.String("code"), a.String("description"), ModifiesModel, new Dictionary<string, object?>(),
+            a.OptBool("own_transactions"), CapSeconds), a);
+    }
 }
 
 /// <summary>Compiles snippets with Roslyn, caching by source so a retried snippet doesn't compile twice.</summary>
