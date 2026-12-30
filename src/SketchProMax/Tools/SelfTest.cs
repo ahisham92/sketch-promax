@@ -492,6 +492,7 @@ internal static partial class SelfTest
         new("query_elements", _ => new { category = "Walls", limit = 5 }),
         new("get_element_parameters", c => new { element_ids = new[] { c.Id(c.Wall ?? throw new Skip("the model has no walls")) } }),
         new("list_views_and_sheets", _ => new { }),
+        new("sheet_readback", c => new { numbers = new[] { (c.Sheet ?? throw new Skip("the model has no sheets")).SheetNumber } }),
         new("list_view_templates", _ => new { }),
         new("list_types", _ => new { category = "Walls" }),
         new("list_revisions", _ => new { }),

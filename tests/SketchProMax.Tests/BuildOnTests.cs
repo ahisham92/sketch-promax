@@ -64,17 +64,14 @@ internal static class BuildOnTests
 
         {
             static Dictionary<string, JsonElement> A(string what, string code) => new() { ["description"] = JsonSerializer.SerializeToElement(what), ["code"] = JsonSerializer.SerializeToElement(code) };
-            SketchProMax.Bridge.RevitTargets.StartFromFor = (what, code, tool) => code.Contains("list.Add") ? "Not run yet. Kept code: " + what : null;
             var main = new SketchProMax.Bridge.RevitTargets(new SketchProMax.Bridge.ConnectorCaller(true, null, null, null, null));
-            var held = main.HoldFirstCode("run_revit_query_code", A("deck tops", fresh));
-            var again = main.HoldFirstCode("run_revit_query_code", A("deck tops", fresh));
-            var other = main.HoldFirstCode("run_revit_query_code", A("deck tops", Slab("")));
+            var mainCall = main.HoldFirstCode("run_revit_query_code", A("deck tops", fresh));
             var job = new SketchProMax.Bridge.RevitTargets(new SketchProMax.Bridge.ConnectorCaller(true, "job-9", null, null, null));
             var jobFirst = job.HoldFirstCode("run_revit_query_code", A("deck tops", fresh));
+            var jobNext = job.HoldFirstCode("run_revit_query_code", A("deck tops", Slab("")));
             var desktop = new SketchProMax.Bridge.RevitTargets(new SketchProMax.Bridge.ConnectorCaller(false, null, null, null, null)).HoldFirstCode("run_revit_query_code", A("deck tops", fresh));
-            SketchProMax.Bridge.RevitTargets.StartFromFor = null;
-            check("build on (bug 135): every chat and job code call not built on kept code is held once with that code; sent again it runs; the desktop app is never held",
-                held is not null && again is null && other is null && jobFirst is not null && jobFirst.StartsWith("Not run yet. Kept code") && desktop is null, held + " | " + jobFirst);
+            check("build on (bug 179): code is never held after it was written to offer kept code; only a job's first code call is held once to look first",
+                mainCall is null && jobFirst is not null && jobFirst.StartsWith("Not run yet. Sketch ProMax asks each job once") && jobNext is null && desktop is null, mainCall + " | " + jobFirst);
         }
 
         // Every ready-made tool goes to a new job.
@@ -117,7 +114,7 @@ internal static class BuildOnTests
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.Jobs.cs")).Contains("SketchProMax.Tools.JobRecipes.HintFor(job.Title, job.Task, job.Key, _conv.Key)")
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.cs")).Contains("Tools.JobRecipes.BackfillOnce(JobsFolder)")
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Chat/ChatPane.cs")).Contains("Tools.WorkedCode.MergeDaily()")
-            && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Bridge/BridgeServer.cs")).Contains("RevitTargets.StartFromFor = WorkedCode.StartFromFor;"), "");
+            && !File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Bridge/BridgeServer.cs")).Contains("StartFromFor"), "");
     }
 
     internal static string Root()

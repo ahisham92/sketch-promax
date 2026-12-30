@@ -62,7 +62,6 @@ public sealed class BridgeServer
         // pins each job to its model, refuses a check job's changes, and delivers what the user sent it meanwhile.
         RevitTargets.JobModel = Chat.ChatJobs.ModelOf;
         RevitTargets.ExistingFor = LearnedTools.ExistingFor;
-        RevitTargets.StartFromFor = WorkedCode.StartFromFor;
         RevitTargets.ExpandFrom = (tool, arguments) =>
         {
             var expanded = KeptRun.Arguments(tool, arguments, out var error, KeptRun.Kept, KeptRun.Step);
