@@ -92,6 +92,12 @@ public sealed class AgentSettings
     /// </summary>
     public bool AutoSync { get; set; } = true;
 
+    /// <summary>
+    /// Chat jobs give way while the user works in Revit (Revit.GiveWay, bug 180): no job call starts and auto sync waits
+    /// while they use the mouse or keyboard at Revit, and a job's long code call stops for them. On by default.
+    /// </summary>
+    public bool JobsGiveWay { get; set; } = true;
+
     /// <summary>After how many changes auto sync synchronizes: 250 by default, 20 to 5000.</summary>
     public int AutoSyncChanges { get; set; } = 250;
 
