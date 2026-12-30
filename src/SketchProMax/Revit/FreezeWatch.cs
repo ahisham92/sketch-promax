@@ -111,6 +111,8 @@ internal static class FreezeWatch
                 // Away and the PC used again after a quiet stretch: the user is back, away mode ends (bug 112).
                 if (Chat.Away.Watch(SwitchGate.SinceInput(), DateTime.UtcNow))
                     Tools.ActivityLog.Note("away_ended", "The PC was used again after a quiet stretch: away mode ended by itself");
+                // Back after a quiet stretch (away mode or not): the chat shows what the jobs did meanwhile (Chat.AwaySummary).
+                Chat.AwaySummary.Watch(SwitchGate.SinceInput(), DateTime.UtcNow);
                 CloseForAutopilot();
                 var now = Read(_main);
                 if (now != kind)

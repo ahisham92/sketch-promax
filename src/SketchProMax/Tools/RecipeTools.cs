@@ -487,6 +487,9 @@ internal static class ActivityLog
     public static void Note(string what, string text)
     {
         var time = DateTime.Now;
+        // An answered pop-up also goes in the "While you were away" card (Chat.AwaySummary).
+        if (what is Chat.AwaySummary.PopupKind or Chat.AwaySummary.PopupLeftKind)
+            Chat.AwaySummary.Popup(text, time.ToUniversalTime(), left: what == Chat.AwaySummary.PopupLeftKind);
         Task.Run(() => NoteNow(what, text, time));
     }
 
