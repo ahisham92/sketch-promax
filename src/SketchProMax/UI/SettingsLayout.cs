@@ -35,6 +35,7 @@ internal static class SettingsLayout
         ["ChatAnimations"] = Chat,
         ["ChatJobLimit"] = Chat,
         ["ChatJobBudget"] = Chat,
+        ["ChatJobHandoverSteps"] = Chat,
         ["ChatJobReview"] = Chat,
         ["ChatCrewYou"] = Chat,
         ["ChatCrewCoordinator"] = Chat,

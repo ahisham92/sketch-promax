@@ -189,6 +189,10 @@ internal sealed partial class ChatPane
         public readonly Dictionary<string, string> PlanInputs = new();
         /// <summary>Where the current answer's time goes, for the activity log's answer_time line.</summary>
         public readonly AnswerTiming Timing = new(DateTime.UtcNow);
+        /// <summary>Revit jobs its calls left running (JobHandover.Track), and the latest steps' answers, for the handover.</summary>
+        public readonly HashSet<string> RevitJobs = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, (string Text, bool Failed)> Answers = new(StringComparer.Ordinal);
+        public bool HandingOver;
     }
 
     private JobBoard? _board { get => _s.Board; set => _s.Board = value; }
@@ -506,14 +510,23 @@ internal sealed partial class ChatPane
     /// <summary>The ready-made tools on this PC, for a new job's hints (bug 128).</summary>
     private static List<SketchProMax.Tools.WorkedCode.ReadyTool> ReadyTools() => SketchProMax.Tools.LearnedTools.Ready();
 
-    private async Task StartRun(ChatJob job, JobMessage message, bool fresh = false)
+    private async Task StartRun(ChatJob job, JobMessage message, bool fresh = false, bool handover = false)
     {
         var folder = JobsFolder(_conv);
         JobPause.TookRefusal(job.Key); // a refusal from an earlier run doesn't count for this one
-        var resume = job.HasSession && !fresh ? JobSessions.Get(folder, job.Key) : null;
-        if (job.HasSession && resume is null) message = _board!.Restart(job, message);
+        // A handover's message started again (its session couldn't be reopened): it still has everything.
+        handover |= fresh && message.Text.StartsWith(JobHandover.Mark, StringComparison.Ordinal);
+        var resume = job.HasSession && !fresh && !handover ? JobSessions.Get(folder, job.Key) : null;
+        if (job.HasSession && resume is null && !handover) message = _board!.Restart(job, message);
         string? session = null;
-        if (resume is null)
+        if (resume is null && handover)
+        {
+            // A handover (bug 173): its message already has the task, rules, files and hints, word for word.
+            session = Guid.NewGuid().ToString();
+            JobSessions.Set(folder, job.Key, session);
+            job.SessionSteps = 0;
+        }
+        else if (resume is null)
         {
             // A new session: it gets the chat's agreed rules with its task, the same rules its check judges by (bug 115).
             if (job.ReviewOf == 0 && JobReview.RulesForJob(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)) is { Length: > 0 } rules) message = message with { Text = message.Text + rules };
@@ -526,6 +539,7 @@ internal sealed partial class ChatPane
             session = Guid.NewGuid().ToString();
             JobSessions.Set(folder, job.Key, session);
             job.HasSession = true;
+            job.SessionSteps = 0;
         }
         if (job.Model.Length == 0) ChatJobs.Assign(job, null); // a job saved before the pickers
         var install = _install!;
@@ -618,6 +632,12 @@ internal sealed partial class ChatPane
                     run.PlanInputs.Remove(result.ToolUseId);
                     if (!result.IsError && board.UpdatePlan(run.Job, step.Name, planInput, result.Text)) ShowSwitcher();
                 }
+                // A long conversation is handed over to a fresh one at the end of a step (bug 173).
+                run.Job.SessionSteps++;
+                JobHandover.Track(run.RevitJobs, step.Name, result.Text);
+                if (run.Answers.Count >= 40) run.Answers.Clear(); // only the latest steps' answers are needed
+                run.Answers[result.ToolUseId] = (result.Text, result.IsError);
+                if (HandOverDue(run)) HandOverSoon(run);
                 break;
             }
             case ResultEvent end:
@@ -737,6 +757,74 @@ internal sealed partial class ChatPane
         if (Autopilot.LostAccess(tail)) AutopilotLostAccess(tail);
         RefreshJobView();
         Report(run.Job);
+    }
+
+    /// <summary>
+    /// True when the job's conversation reached the handover steps (Settings > Chat) and nothing of it is under way: no
+    /// step of its own is running, the bridge has no call of it, and no Revit job it started is still running. So it is
+    /// never cut in the middle of a change.
+    /// </summary>
+    private bool HandOverDue(JobRun run)
+    {
+        if (run.HandingOver || run.Job.ReviewOf != 0 || run.Job.State == JobBoard.Stopped || JobPause.IsHeld(run.Job.Key)) return false;
+        int limit;
+        try { limit = AgentSettings.Load().ChatJobHandoverSteps; }
+        catch (Exception) { limit = JobHandover.DefaultSteps; }
+        return limit > 0 && run.Job.SessionSteps >= limit && SafeToHandOver(run);
+    }
+
+    private static bool SafeToHandOver(JobRun run) =>
+        run.Steps.Values.All(s => s.State != "running") && run.RevitJobs.Count == 0 && !JobPause.Calling(run.Job.Key);
+
+    /// <summary>
+    /// The job carries on in a fresh conversation (bug 173): its process ends at the end of a step, and a new one starts
+    /// with everything that matters from the old conversation (JobHandover.Build). The transcript is read off Revit's
+    /// thread. When it can't be read, the job simply carries on where it is.
+    /// </summary>
+    private void HandOverSoon(JobRun run) => _ = HandOverAsync(run).ContinueWith(t => Tools.ActivityLog.Note("job_handover_failed",
+        $"job {run.Job.Number}: {t.Exception?.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
+
+    private async Task HandOverAsync(JobRun run)
+    {
+        run.HandingOver = true;
+        var key = run.Job.Key;
+        var session = JobSessions.Get(JobsFolder(_conv), key);
+        var steps = run.Job.SessionSteps;
+        var read = session is null ? null : await On(Task.Run(() => HistoryArchive.Find(session)));
+        // It moved on meanwhile (it ended or was stopped): nothing to hand over.
+        if (!_runs.TryGetValue(key, out var still) || still != run) return;
+        if (read is null)
+        {
+            Tools.ActivityLog.Note("job_handover_skipped", $"job {run.Job.Number}: its conversation's transcript wasn't found");
+            run.Job.SessionSteps = 0; // asked again after as many steps more
+            run.HandingOver = false;
+            return;
+        }
+        // Built while it thinks on: it is handed over only if no new step started meanwhile (else at the end of a later step).
+        var answers = new Dictionary<string, (string Text, bool Failed)>(run.Answers);
+        var job = run.Job;
+        string text;
+        try { text = await On(Task.Run(() => JobHandover.Build(read(), job.Number, job.Title, steps, tool => !StepNames.ReadOnly(tool), answers))); }
+        catch (Exception ex)
+        {
+            // It couldn't be built: the job carries on in its own conversation.
+            Tools.ActivityLog.Note("job_handover_failed", $"job {job.Number}: {ex.GetBaseException().Message}");
+            job.SessionSteps = 0;
+            run.HandingOver = false;
+            return;
+        }
+        if (!_runs.TryGetValue(key, out still) || still != run || _board is not { } board || job.State == JobBoard.Stopped) return;
+        if (!SafeToHandOver(run) || run.Answers.Keys.Any(id => !answers.ContainsKey(id)))
+        {
+            run.HandingOver = false;
+            return;
+        }
+        // Ended and started again at once, so its place among the jobs running is kept.
+        var files = run.Message.Files;
+        EndRun(run, kill: true);
+        Tools.ActivityLog.Note("job_handover", $"job {job.Number}: after {steps} steps, {text.Length:N0} characters");
+        board.AddNote(job, $"Carries on in a fresh conversation after {steps} steps, with your messages, what it did and what is left, so each step is quicker.", DateTime.UtcNow);
+        await StartRun(job, new JobMessage(text, files), handover: true);
     }
 
     /// <summary>The job's session is gone: the same run starts again from its task in a new session.</summary>
