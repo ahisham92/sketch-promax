@@ -207,6 +207,7 @@ internal sealed partial class ChatPane
                     foreach (var run in _runs.Values.ToList())
                     {
                         if (JobPause.Calling(run.Job.Key) || App.RevitWorking) continue;
+                        if (JobPause.IsHeld(run.Job.Key)) continue; // taken over: TakeoverTick sets it aside as the user's
                         EndRun(run, kill: true);
                         JobPause.TookRefusal(run.Job.Key); // set aside here: its refusal is spent
                         _board?.Pause(run.Job.Number, now);
@@ -221,6 +222,7 @@ internal sealed partial class ChatPane
                     Status("All jobs are paused: Revit is free to sync or update. Press Continue to carry on.", spin: false);
             }
         }
+        TakeoverTick();
         ShowPause();
     }
 }

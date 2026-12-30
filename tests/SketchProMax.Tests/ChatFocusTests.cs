@@ -186,8 +186,8 @@ internal static class ChatFocusTests
         check("job (bug 115): a new job session gets the chat's rules with its task (not a check, which gets them already)",
             jobsPane111.Contains("if (job.ReviewOf == 0 && JobReview.RulesForJob(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)) is { Length: > 0 } rules) message = message with { Text = message.Text + rules };"), "");
         check("pause (bug 111): a job that ended its turn because the pause refused its call is paused, not done, and carries on if Continue came first",
-            jobsPane111.Contains("JobPause.TookRefusal(run.Job.Key) && board.Pause(run.Job.Number, now)")
-            && jobsPane111.IndexOf("JobPause.TookRefusal(run.Job.Key) && board.Pause") < jobsPane111.IndexOf("if (board.RunEnded(run.Job, !end.IsError, summary, now)")
+            jobsPane111.Contains("(JobPause.TookRefusal(run.Job.Key) | held) && board.Pause(run.Job.Number, now")
+            && jobsPane111.IndexOf("(JobPause.TookRefusal(run.Job.Key) | held) && board.Pause") < jobsPane111.IndexOf("if (board.RunEnded(run.Job, !end.IsError, summary, now)")
             && jobsPane111.Contains("board.Message(run.Job.Number, JobPause.CarryOn, now)")
             && Read("src/SketchProMax/Chat/ChatPane.Pause.cs").Contains("JobPause.TookRefusal(run.Job.Key); // set aside here"), "");
         var pane = Read("src/SketchProMax/Chat/ChatPane.cs");

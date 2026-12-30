@@ -503,6 +503,8 @@ public sealed class BridgeServer
             }
             // Every way out of a chat call ends its step (the feed, and a skip is used up), rejected or not.
             ToolResult Ended(ToolResult r) => task && job.Continuation is null ? AfterStep(chat, tool.Name, r) : r;
+            // A job the user took over keeps only their own changes (Chat.HandEdits): this call's are Sketch ProMax's.
+            Chat.HandEdits.ToolStarted();
             try
             {
                 // Time saved and AI time: from here (the approval wait included) to the end of the run.
@@ -550,6 +552,7 @@ public sealed class BridgeServer
             }
             finally
             {
+                Chat.HandEdits.ToolEnded();
                 TimeLog.EndTool(null); // rejected or no model: only the wait is counted (no-op once ended above)
                 Revit.AutoSync.InCallNow(false);
                 Approvals.Call = null;
