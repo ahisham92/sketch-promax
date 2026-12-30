@@ -58,6 +58,8 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
             JobPause.Restore(); // paused before a version switch: still paused, or carried on once the chat is up (PauseTick)
             Away.StoreFile = Path.Combine(folder, "away.txt");
             Away.Restore();
+            AwaySummary.StoreFile = Path.Combine(folder, "away-popups.txt");
+            AwaySummary.Restore();
             HistoryArchive.Start(); // Claude Code deletes its transcripts after 30 days: they are kept here for good (19 Nov 2026)
             Tools.WorkedCode.BackfillOnce(); // all code written before the library began comes in once (19 Nov 2026)
             Tools.WorkedCode.MergeDaily(); // the same code kept twice is folded into one, once a day (bug 135)
@@ -418,6 +420,7 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         Unloaded += (_, _) => ChatUi.MotionChanged -= MotionChanged;
         _sample = sample is not null;
         if (sample is null) Tools.Handoff.ChatPresenter = r => _instance is { } pane && pane.ShowHandoff(r);
+        if (sample is null) WatchAwaySummary(); // back at the PC after a quiet stretch: what happened meanwhile (Chat.AwaySummary)
         if (sample is null)
         {
             SignInHealth.Changed += SignInChangedSoon;
@@ -1394,6 +1397,7 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
             "note" when item.Name.StartsWith("ack:", StringComparison.Ordinal) => AckLine(item),
             "note" when item.Name.StartsWith(AdvicePrefix, StringComparison.Ordinal) => AdviceLine(item),
             "note" when item.Name == AutopilotApprove => AutopilotApproveLine(item),
+            "note" when item.Name == AwaySummary.ItemName => AwaySummaryCard(item),
             _ => NoteLine(item),
         };
     }
