@@ -73,7 +73,58 @@ internal static class ChangeTracker
 
     private static void OnClosing(object? sender, DocumentClosingEventArgs e)
     {
-        try { lock (Logs) Logs.Remove(Key(e.Document)); } catch (Exception) { }
+        try
+        {
+            lock (Logs)
+            {
+                Logs.Remove(Key(e.Document));
+                foreach (var k in Watchers.Keys.Where(k => k.Model == Key(e.Document)).ToList()) Watchers.Remove(k);
+            }
+        }
+        catch (Exception) { }
+    }
+
+    // ---- A reader of its own (bug 183) ----------------------------------------------------------------------------
+    // berth_gaps keeps every berth's list and re-reads only what changed since its last run, without taking the changes
+    // that Submissions status reads (Take): each watcher has its own list of changed ids.
+
+    private static readonly Dictionary<(string Model, string Who), Log> Watchers = new();
+
+    /// <summary>From now on the changes of this model are kept for <paramref name="who"/> too (it has just read everything).</summary>
+    public static void Watch(Document doc, string who)
+    {
+        try { lock (Logs) Watchers[(Key(doc), who)] = new Log { Since = DateTime.Now }; } catch (Exception) { }
+    }
+
+    /// <summary>What changed since <paramref name="who"/> last took it; null when unknown (not watched, too many, no tracker): read everything.</summary>
+    public static Changes? TakeFor(Document doc, string who)
+    {
+        lock (Logs)
+        {
+            if (_app is null || !Watchers.TryGetValue((Key(doc), who), out var log) || log.Overflow) { Watchers.Remove((Key(doc), who)); return null; }
+            var taken = new Changes(log.Since, log.Changed, log.Deleted, false);
+            Watchers[(Key(doc), who)] = new Log { Since = DateTime.Now };
+            return taken;
+        }
+    }
+
+    /// <summary>Puts back what <paramref name="who"/> took but didn't finish reading.</summary>
+    public static void GiveBackFor(Document doc, string who, Changes changes)
+    {
+        lock (Logs)
+            if (Watchers.TryGetValue((Key(doc), who), out var log)) { log.Changed.UnionWith(changes.Changed); log.Deleted.UnionWith(changes.Deleted); }
+    }
+
+    /// <summary>Each watcher of this model gets the change (called under the lock).</summary>
+    private static void Feed(Document doc, DocumentChangedEventArgs e)
+    {
+        foreach (var w in Watchers.Where(w => w.Key.Model == Key(doc)).Select(w => w.Value))
+        {
+            if (w.Overflow) continue;
+            foreach (var id in e.GetAddedElementIds().Concat(e.GetModifiedElementIds())) w.Changed.Add(id.Value);
+            foreach (var id in e.GetDeletedElementIds()) w.Deleted.Add(id.Value);
+            if (w.Changed.Count + w.Deleted.Count > Cap) { w.Overflow = true; w.Changed.Clear(); w.Deleted.Clear(); }
+        }
     }
 
     private static void OnChanged(object? sender, DocumentChangedEventArgs e)
@@ -85,6 +136,7 @@ internal static class ChangeTracker
             lock (Logs)
             {
                 var log = For(doc);
+                Feed(doc, e);
                 log.Version = ++_versions;
                 if (log.Overflow) return;
                 foreach (var id in e.GetAddedElementIds().Concat(e.GetModifiedElementIds())) log.Changed.Add(id.Value);

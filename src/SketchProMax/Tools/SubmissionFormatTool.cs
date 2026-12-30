@@ -78,7 +78,7 @@ public sealed class SubmissionFormatTool : IRevitTool
                         next = $"The sheets are read in short steps and Revit stays usable meanwhile. Call wait_for_job (job_id {job.Id}) for the result.",
                     });
                 }
-                return Checked(Read(doc, berths), berths, 0, from);
+                return Checked(Read(doc, berths), berths, 0, from, Complete(doc));
             }
             default:
                 return ToolResult.Error("action is show or check.");
@@ -92,7 +92,9 @@ public sealed class SubmissionFormatTool : IRevitTool
         {
             var reader = await ReadInSteps(berths, () => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
             if (reader is null) return ToolResult.Error($"{CancelPoint.Stopped}. The format check did not finish.");
-            return Checked(reader.Result, berths, reader.Reused, from);
+            // One more short read: each berth's elements and sheets against the other berths' (bug 183); kept while the model is unchanged.
+            var contents = await CompleteInStep(() => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
+            return Checked(reader.Result, berths, reader.Reused, from, contents);
         }
         catch (Exception ex)
         {
@@ -105,8 +107,30 @@ public sealed class SubmissionFormatTool : IRevitTool
         }
     }
 
+    /// <summary>What the berths have in the model and on their sheets, for comparing berths (bug 183).</summary>
+    internal sealed record Contents(List<BerthCompleteness.Berth> Model, List<BerthCompleteness.Berth> Sheets, Dictionary<(int Berth, int Series), string> Numbers)
+    {
+        /// <summary>The checked berths' gaps against the other berths, as the format check's lines.</summary>
+        public List<SubmissionFormat.Issue> Issues(IReadOnlyCollection<int> berths) =>
+            SheetContentMath.Issues(BerthCompleteness.Compare(Model, berths), BerthCompleteness.Compare(Sheets, berths, 1), Numbers);
+    }
+
+    /// <summary>The berths' contents (one short read, kept while the model is unchanged), or null when they can't be read.</summary>
+    internal static Contents? Complete(Document doc)
+    {
+        try { return BerthGaps.ReadAll(doc); }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>The same read from a continuation, in short steps (only what changed since the last run, when kept).</summary>
+    internal static async Task<Contents?> CompleteInStep(Func<bool> stopping)
+    {
+        try { return (await BerthGaps.InSteps(stopping, Bridge.Jobs.Report, ToolName).ConfigureAwait(false)).Contents; }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>The check's answer from the sheets read. Needs no Revit.</summary>
-    private static ToolResult Checked(List<SubmissionFormat.Sheet> sheets, List<int> berths, int reused, string? from = null)
+    private static ToolResult Checked(List<SubmissionFormat.Sheet> sheets, List<int> berths, int reused, string? from = null, Contents? contents = null)
     {
         var numbered = sheets.Count(s => SubmissionFormat.Parse(s.Number) is { Berth: > 0 });
         if (numbered == 0)
@@ -117,8 +141,11 @@ public sealed class SubmissionFormatTool : IRevitTool
             });
         var issues = SubmissionFormat.Check(sheets, berths);
         var pending = sheets.Sum(s => s.Views.Count(v => v.NotJudged));
-        var matrix = SubmissionFormat.Matrix(issues);
         var checkedBerths = (berths.Count > 0 ? berths : sheets.Select(s => SubmissionFormat.Parse(s.Number)?.Berth ?? 0).Where(b => b > 0).Distinct().ToList()).OrderBy(b => b).ToList();
+        // What a berth lacks against the other berths, in the model and on its sheets (bug 183: two berths with no blinding at all).
+        var gaps = contents?.Issues(checkedBerths) ?? [];
+        issues.AddRange(gaps);
+        var matrix = SubmissionFormat.Matrix(issues);
         return ToolResult.Ok(new
         {
             berths = checkedBerths,
@@ -129,7 +156,10 @@ public sealed class SubmissionFormatTool : IRevitTool
             issues = issues.Select(i => new { sheet = i.Sheet, check = i.Check, problem = i.Problem, fix = i.Fix }).ToList(),
             sheetsWithOpenItems = matrix.Select(m => new { sheet = m.Key, checks = m.Value }).ToList(),
             look = SubmissionFormat.Look(sheets, checkedBerths),
-            note = pending > 0
+            berthsCompared = contents is null ? "The berths' elements and sheets could not be compared this time." : contents.Model.Count < 3 ? $"Fewer than three berths found by '{BerthCompleteness.Parameter}', so the model is not compared between berths." : $"{gaps.Count} line(s) under Model, Views, Tags, Dimensions, Schedules and Notes come from comparing each berth with the other berths of the model.",
+            note = gaps.Count > 0
+                ? $"NOT DONE: {gaps.Count} thing(s) the other berths have are missing, too few or placed differently here (Model and sheet lines in issues). Fix each (or say why the berth truly differs), then check again."
+                : pending > 0
                 ? $"NOT COMPLETE: {pending} view(s) are not read yet (Revit takes long to draw a full plan the first time). Call check again with the same berths until this note goes; each call carries on from where the last stopped."
                 : issues.Count == 0
                 ? "Every line of the format that can be read from the model holds. Go through 'look', and see each sheet once (capture_view_image) before saying it is done."

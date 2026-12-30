@@ -24,6 +24,12 @@ internal static class SubmissionPlan
 
     public static readonly Stage[] Stages =
     [
+        new("model", "Model complete against the other berths", ["Model"],
+            "Before the drawings: everything the other berths of the model have, this berth has too (bug 183). The plan's " +
+            "modelGaps and submission_format (action=check) list each kind of element this berth lacks or has far too few " +
+            "of for its length (blinding, cement stabilised sand, tie-downs, crane rail items, fenders, ladders...), and items " +
+            "spaced or set back differently. Model each from a finished berth (copy and adapt), or note why this berth differs.",
+            ["submission_format", "borrow_elements", "copy_from_file", "place_family_instances", "move_copy_rotate"]),
         new("sheets", "Sheets and views", ["Sheets", "Completeness", "Names", "Views", "Scale", "Fit"],
             "Every sheet of submission_format (action=show, berth) exists with its number and name, and carries its views with " +
             "their titles on sheet and scales (one scale for the same views of the berth; a view too long takes the next standard " +
@@ -51,7 +57,7 @@ internal static class SubmissionPlan
             "Title block filled on every sheet (title lines, stage and month, revision row, issue date written the same way " +
             "on every sheet), and the key plan switched to only this berth (and the part, on piles and framing plans).",
             ["fill_title_blocks", "set_parameters", "set_sheet_revisions"]),
-        new("notes", "Notes and references", ["Cross-references"],
+        new("notes", "Notes and references", ["Cross-references", "Notes"],
             "The berth's notes legend, legend and tidal bar on the sheets; REFERENCE DRAWINGS and every note citing only " +
             "sheets that exist in this submission.",
             ["general_notes", "update_text_notes", "place_legend_on_sheets"]),
@@ -128,6 +134,17 @@ internal static class SubmissionPlan
     // ---- The jobs ------------------------------------------------------------------------------------------------------
 
     /// <summary>The whole task of the job for <paramref name="berth"/> (it doesn't see the chat).</summary>
+    /// <summary>The lines of a berth's job task that list what it lacks against the other berths (bug 183); "" when nothing.</summary>
+    public static string GapsText(IEnumerable<SubmissionFormat.Issue> gaps, int berth)
+    {
+        var mine = gaps.Where(g => BerthOf(g) == berth).ToList();
+        if (mine.Count == 0) return "";
+        var lines = mine.Take(40).Select(g => $"- [{g.Check}] {g.Sheet}: {g.Problem} {g.Fix}");
+        return $"\n\nAgainst the other berths of this model, Berth {berth} lacks or differs in these {mine.Count} thing(s); deal with each " +
+               "(stage model for the model lines, the sheet stages for the rest) or say why this berth truly differs:\n" + string.Join("\n", lines) +
+               (mine.Count > 40 ? $"\n- and {mine.Count - 40} more: submission_format action=check lists them all." : "");
+    }
+
     public static string Task(Run run, int berth)
     {
         var lines = new List<string>
