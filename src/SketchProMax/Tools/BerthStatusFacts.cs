@@ -493,7 +493,7 @@ internal static class BerthStatusFacts
                     var name = $"{s.SheetNumber} - {s.Name}";
                     if (s.IsPlaceholder) { score += 0.25; r.Findings.Add(new Finding(Drawings, name, "Placeholder sheet: not made yet", s.Id.Value)); continue; }
                     var views = s.GetAllPlacedViews().Count;
-                    var titleBlock = new FilteredElementCollector(doc, s.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().GetElementCount() > 0;
+                    var titleBlock = SheetElements.Of(doc, s.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().GetElementCount() > 0;
                     if (views == 0) r.Findings.Add(new Finding(Drawings, name, "No views placed on it", s.Id.Value));
                     if (!titleBlock) r.Findings.Add(new Finding(Drawings, name, "No title block", s.Id.Value));
                     var part = (views > 0 ? 0.75 : 0.4) + (titleBlock ? 0.25 : 0);

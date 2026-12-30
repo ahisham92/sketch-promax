@@ -70,7 +70,7 @@ public sealed class SheetReadbackTool : IRevitTool
 
     private static object Read(Document doc, ViewSheet sheet, List<string> fields, bool withViewports)
     {
-        var titleBlock = new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstOrDefault();
+        var titleBlock = SheetElements.Of(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstOrDefault();
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         void Take(Element? e)
         {
@@ -111,7 +111,7 @@ public sealed class SheetReadbackTool : IRevitTool
                     size_mm = new[] { Lookup.R(box.MaximumPoint.X - box.MinimumPoint.X), Lookup.R(box.MaximumPoint.Y - box.MinimumPoint.Y) },
                 };
             }).OrderBy(v => v.view).ToList();
-            schedules = new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>()
+            schedules = SheetElements.Of(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>()
                 .Where(si => !si.IsTitleblockRevisionSchedule)
                 .Select(si => new { id = si.Id.Value, schedule_id = si.ScheduleId.Value, name = si.Name, at_mm = new[] { Lookup.R(si.Point.X), Lookup.R(si.Point.Y) } })
                 .ToList();

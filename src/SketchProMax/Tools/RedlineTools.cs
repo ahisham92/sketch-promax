@@ -357,7 +357,7 @@ internal static class Redlines
     public static LayoutMath.Rect Frame(ViewSheet sheet)
     {
         var doc = sheet.Document;
-        var tb = new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstElement();
+        var tb = SheetElements.Of(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstElement();
         if (tb?.get_BoundingBox(sheet) is { } bb && bb.Max.X - bb.Min.X > 100 / 304.8 && bb.Max.Y - bb.Min.Y > 100 / 304.8)
             return new LayoutMath.Rect(bb.Min.X, bb.Min.Y, bb.Max.X, bb.Max.Y);
         var boxes = sheet.GetAllViewports().Select(doc.GetElement).OfType<Viewport>().Select(v => v.GetBoxOutline()).Where(o => o is not null).ToList();

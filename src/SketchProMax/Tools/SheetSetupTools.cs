@@ -588,7 +588,7 @@ public sealed class PlaceLegendOnSheetsTool : IRevitTool
         {
             try
             {
-                if (new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(Viewport)).Cast<Viewport>().Any(vp => vp.ViewId == legend.Id))
+                if (SheetElements.Of(doc, sheet.Id).OfClass(typeof(Viewport)).Cast<Viewport>().Any(vp => vp.ViewId == legend.Id))
                 { skipped.Add(new { sheet = sheet.SheetNumber, reason = "already has it" }); continue; }
                 BoundingBoxXYZ? area = bySheet.TryGetValue(sheet.Id.Value, out var tbs) ? tbs[0].get_BoundingBox(sheet) : null;
                 if (area is null) { skipped.Add(new { sheet = sheet.SheetNumber, reason = "no title block to place against" }); continue; }
