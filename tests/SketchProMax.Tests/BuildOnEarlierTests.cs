@@ -73,6 +73,47 @@ internal static class BuildOnEarlierTests
             pane.Contains("JobReview.RulesForJob(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id))") && pane.Contains("ChatRecall.Join(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id))")
             && Read("src/SketchProMax/Chat/ChatPane.Brief.cs").Contains("ChatRecall.Earlier(key, id)") && cli.Contains("var block = ChatRecall.Earlier(key, ChatPane.CurrentChatId);")
             && cli.Contains("Build on what was done before (bug 156)") && cli.Contains("when submission_format (action=check) lists nothing"), "");
+
+        // Bug 160: the 30 Dec WE job never got the WE CAD the user had attached, searched the PC and asked for its path,
+        // the chat passed that on, and the user's answer then waited on a new plan card.
+        var t0 = new DateTime(2026, 12, 30, 9, 44, 0, DateTimeKind.Utc);
+        var chat = new Conversation { Id = "c1", Key = mine };
+        chat.Items.Add(new ChatItem { Kind = "user", Text = "Sheets are in another model; also add the WE pipes for 4 to 6 the same way", Files = [@"C:\Users\someone\Downloads\Berth 4 to 7.dwg"], Time = t0 });
+        chat.Items.Add(new ChatItem { Kind = "assistant", Text = "Started 3 jobs", Files = [@"C:\x\not the user's.pdf"], Time = t0.AddMinutes(1) });
+        chat.Items.Add(new ChatItem { Kind = "user", Text = "This is the WE CAD", Files = [@"C:\Users\someone\Downloads\Berth 4 to 7.dwg"], Time = t0.AddHours(1) });
+        var sent = ChatRecall.SentFiles([chat]);
+        check("files (bug 160): a job is told the files the user attached, once each, with what they came with, and never to ask for one",
+            sent.Contains(@"C:\Users\someone\Downloads\Berth 4 to 7.dwg") && sent.Contains("This is the WE CAD") && !sent.Contains("not the user's")
+            && sent.IndexOf("Berth 4 to 7.dwg", StringComparison.Ordinal) == sent.LastIndexOf("Berth 4 to 7.dwg", StringComparison.Ordinal)
+            && sent.Contains("never ask for a file listed here") && ChatRecall.SentFiles([new Conversation()]) == "", sent);
+        check("files (bug 160): new jobs and checks get the chat's files, and a new chat gets the files of the model's earlier chats",
+            pane.Contains("if (ChatRecall.SentFiles([_conv]) is { Length: > 0 } sent) message = message with { Text = message.Text + \"\\n\\n\" + sent };")
+            && Read("src/SketchProMax/Chat/ChatRecall.cs").Contains("SentFiles(chats.Where(c => c.Id != currentId), \"Files the user sent in this model's earlier chats\")"), "");
+        check("files (bug 160): a job tries the next source instead of stopping at not found, the chat puts files in tasks and answers what it can, a check counts an excuse as not done",
+            cli.Contains("never stop at \"not found\" (bug 160)") && cli.Contains("never \"what is the path\"") && cli.Contains("Every file the user attached goes in the task")
+            && cli.Contains("answer the job yourself with\n          action=message") && Read("src/SketchProMax/Chat/JobChecks.cs").Contains("should have used (bug 160)"), "");
+        var asked = new List<UserAsk> { new() { Number = 1, Text = "Which file is the WE CAD?", Asked = t0.AddMinutes(90) } };
+        var at = t0.AddMinutes(95);
+        check("files (bug 160): an answer to the chat's own open question runs at once, with no new plan card; new work is still briefed",
+            PromptBriefs.AnswersOpenQuestions("This is the WE CAD yes follow for these items berths 7 to 14", asked, at)
+            && !PromptBriefs.AnswersOpenQuestions("This is the WE CAD", asked, t0.AddHours(6))
+            && !PromptBriefs.AnswersOpenQuestions("This is the WE CAD", [new() { Text = "x", Asked = t0.AddMinutes(90), Answer = "done" }], at)
+            && !PromptBriefs.AnswersOpenQuestions(string.Join(" ", Enumerable.Repeat("word", 70)), asked, at)
+            && Read("src/SketchProMax/Chat/ChatPane.Brief.cs").Contains("if (PromptBriefs.AnswersOpenQuestions(text, _conv.Questions, DateTime.UtcNow)) return false;"), "");
+
+        // Bug 161: plan cards waited 40 and 90 minutes for a press while the user was away or Revit wasn't responding.
+        var plain = new PromptBrief { Request = "r", Prompt = "Do it" };
+        var withQ = new PromptBrief { Request = "r", Prompt = "Do it {q1}", Questions = [new() { Id = "q1", Text = "Which?", Options = ["a", "b"], Recommended = 1 }] };
+        check("plan card (bug 161): a brief runs by itself after a minute (two with questions, with the picked answers); an old card reopened never does",
+            PromptBriefs.AutoRunAt(t0, plain, t0) == t0.AddSeconds(60) && PromptBriefs.AutoRunAt(t0, withQ, t0) == t0.AddSeconds(120)
+            && PromptBriefs.AutoRunAt(t0, plain, t0.AddMinutes(30)) is null && PromptBriefs.AutoRunAt(t0, new PromptBrief(), t0) is null
+            && PromptBriefs.CountdownLine(t0.AddSeconds(60), t0.AddSeconds(15), plain) == "Runs by itself in 45 s. Hold or Edit to keep it waiting."
+            && PromptBriefs.CountdownLine(t0.AddSeconds(120), t0, withQ).Contains("with the picked answers") && PromptBriefs.CountdownLine(t0, t0.AddSeconds(5), plain) == "Running it now…", "");
+        var briefCs = Read("src/SketchProMax/Chat/ChatPane.Brief.cs");
+        check("plan card (bug 161): the card counts down, Hold or Edit stops it, and it waits for a busy chat instead of being lost",
+            briefCs.Contains("PromptBriefs.AutoRunAt(item.Time, brief, DateTime.UtcNow)") && briefCs.Contains("Pill(\"Hold\"")
+            && briefCs.Contains("if (_turn is not null || _setup != Setup.Ready || _stopped) return;") && briefCs.Contains("Choose(item, brief, BriefChoice.RunBrief, null, Render);")
+            && cli.Contains("A question to the user holds only the part it is") && cli.Contains("follow the format instead of asking"), "");
     }
 
     private static string Root()

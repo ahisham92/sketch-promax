@@ -470,6 +470,8 @@ internal sealed partial class ChatPane
         {
             // A new session: it gets the chat's agreed rules with its task, the same rules its check judges by (bug 115).
             if (job.ReviewOf == 0 && JobReview.RulesForJob(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)) is { Length: > 0 } rules) message = message with { Text = message.Text + rules };
+            // And the files the user attached in this chat, with what they were for (bug 160), the job's check too.
+            if (ChatRecall.SentFiles([_conv]) is { Length: > 0 } sent) message = message with { Text = message.Text + "\n\n" + sent };
             // And the kept code that did its kind of work, so it starts from that rather than writing it again (bug 127).
             // A job like one done before (in any chat) replays its steps (bug 135).
             if (SketchProMax.Tools.JobRecipes.HintFor(job.Title, job.Task, job.Key, _conv.Key) is { Length: > 0 } replay) message = message with { Text = message.Text + replay };
