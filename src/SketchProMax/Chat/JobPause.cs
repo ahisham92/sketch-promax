@@ -54,8 +54,16 @@ internal static class JobPause
     public static readonly TimeSpan UpdatePauseAfter = TimeSpan.FromMinutes(3);
 
     /// <summary>True when a newer version that has waited since <paramref name="heldSince"/> pauses the jobs at work now.</summary>
-    public static bool UpdatePausesNow(bool paused, int atWork, DateTime heldSince, DateTime now) =>
-        !paused && atWork > 0 && heldSince != default && now - heldSince >= UpdatePauseAfter;
+    public static bool UpdatePausesNow(bool paused, int atWork, DateTime heldSince, DateTime now, DateTime askedAt = default) =>
+        !paused && atWork > 0 && heldSince != default && (now - heldSince >= UpdatePauseAfter || Asked(askedAt, now));
+
+    /// <summary>When someone asked for the update now (chat_jobs action=update): it pauses the jobs without the wait (bug 185).</summary>
+    public static DateTime UpdateAskedAt;
+
+    /// <summary>An ask for the update counts for this long (the check and download come first).</summary>
+    public static readonly TimeSpan AskCounts = TimeSpan.FromMinutes(30);
+
+    public static bool Asked(DateTime askedAt, DateTime now) => askedAt != default && now - askedAt < AskCounts;
 
     public enum HoldGoes { Wait, Gone, GaveUp }
 

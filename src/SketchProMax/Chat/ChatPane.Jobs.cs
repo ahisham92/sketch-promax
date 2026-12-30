@@ -1111,7 +1111,7 @@ internal sealed partial class ChatPane
             var release = JobPause.UpdateHoldEnds(staged, _s.UpdateHeldSince, now);
             // Waited a few minutes for the jobs at work: they pause at the end of their current step by themselves, the
             // update goes in, and they carry on from there (bug 182: nobody has to hunt for a free moment).
-            if (release == JobPause.HoldGoes.Wait && JobPause.UpdatePausesNow(JobPause.On, _runs.Count, _s.UpdateHeldSince, now))
+            if (release == JobPause.HoldGoes.Wait && JobPause.UpdatePausesNow(JobPause.On, _runs.Count, _s.UpdateHeldSince, now, JobPause.UpdateAskedAt))
             {
                 Tools.ActivityLog.Note("update_pauses_jobs", $"{_s.UpdateHold}: waited {(int)(now - _s.UpdateHeldSince).TotalMinutes} min for {_runs.Count} job(s); they pause at their next step end");
                 Note($"Sketch ProMax {_s.UpdateHold} goes in now: the jobs pause as each finishes its current step in Revit and carry on by themselves right after. Nothing is lost.");

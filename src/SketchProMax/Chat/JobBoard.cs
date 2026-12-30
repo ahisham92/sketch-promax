@@ -1274,6 +1274,15 @@ internal sealed class ChatBoards
         }
     }
 
+    /// <summary>
+    /// For a caller outside Revit (bug 185): the board with the most open jobs, when the shown chat's has none (its jobs
+    /// belong to a chat working in the background, or the pane shows another chat). Null when no board has open jobs.
+    /// </summary>
+    public Entry? Busiest()
+    {
+        lock (_gate) return _boards.Values.Where(e => e.Board.OpenCount > 0).OrderByDescending(e => e.Board.OpenCount).FirstOrDefault();
+    }
+
     /// <summary>The chat key whose board has job <paramref name="jobKey"/> ("" when none).</summary>
     public string ChatOf(string jobKey)
     {

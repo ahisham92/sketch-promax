@@ -51,5 +51,7 @@ internal static class FrontTurnTests
         check("update: nothing to pause when no job is at work", !SketchProMax.Chat.JobPause.UpdatePausesNow(false, 0, t0, after), "");
         check("update: not again while already paused", !SketchProMax.Chat.JobPause.UpdatePausesNow(true, 2, t0, after), "");
         check("update: not before it started waiting", !SketchProMax.Chat.JobPause.UpdatePausesNow(false, 2, default, after), "");
+        check("update: asked for (chat_jobs update), it pauses the jobs without the wait", SketchProMax.Chat.JobPause.UpdatePausesNow(false, 2, t0, t0.AddSeconds(30), t0)
+            && !SketchProMax.Chat.JobPause.UpdatePausesNow(false, 2, t0, t0.AddSeconds(30), t0.AddHours(-2)), "");
     }
 }
