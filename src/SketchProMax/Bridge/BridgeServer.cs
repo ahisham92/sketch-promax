@@ -415,7 +415,9 @@ public sealed class BridgeServer
         if (name == "cancel_job") return CancelJobTool.Cancel(new ToolArgs(args));
         // The chat's parallel jobs: only the main chat of the pane manages them (not a job, not the desktop app).
         // A chat working in the background (its chat key) manages its own jobs as the shown chat does.
-        if (name == ChatJobsTool.ToolName) return ChatJobsTool.Answer(new ToolArgs(args), coordinator: fromChat && (jobKey is null || Chat.JobBoard.IsChatKey(jobKey)), jobKey: fromChat ? jobKey : null);
+        // A Claude outside Revit (the desktop app) may list, start, message, pause and continue the shown chat's jobs, without Revit's turn (bug 182).
+        if (name == ChatJobsTool.ToolName) return ChatJobsTool.Answer(new ToolArgs(args), coordinator: !fromChat || jobKey is null || Chat.JobBoard.IsChatKey(jobKey),
+            jobKey: fromChat ? jobKey : null, outside: !fromChat);
         if (name == AutoSyncTool.ToolName) return AutoSyncTool.Answer(new ToolArgs(args));
         // The chat's Questions tab: the coordinator's and the jobs' questions to the user.
         // A note needs nothing from Revit: while Revit is busy it is saved here instead of waiting (bug 116).
@@ -469,11 +471,10 @@ public sealed class BridgeServer
         JobTurns.Ticket? turn = null;
         if (jobKey is null)
         {
-            // One job at a time: say what is running (or queued) instead of waiting behind it until the call times out.
-            if (Jobs.Running is { } running) return Jobs.Busy(running);
-            if (_dispatcher.IsRunning) return Jobs.Busy(null);
-            job = Jobs.TryCreate(tool.Name, out var inTheWay);
-            if (job is null) return Jobs.Busy(inTheWay);
+            // The main chat, the desktop app or another outside caller: it goes to the front of the line and runs right after
+            // the call Revit is running now, instead of being refused as busy while the jobs' calls come back to back (bug 182).
+            job = await TakeFrontTurnAsync(tool, ct).ConfigureAwait(false);
+            if (job is null) return Jobs.Busy(Jobs.Running);
         }
         else
         {
@@ -603,6 +604,7 @@ public sealed class BridgeServer
             if (tool.ModifiesModel && Revit.AutoSync.MaybeDue()) _ = SyncFirstAsync(null, CancellationToken.None);
             JobTurns.Shared.Rested(job.Elapsed);
             if (turn is not null) JobTurns.Shared.Leave(turn);
+            if (jobKey is not null) Interlocked.Exchange(ref _frontStreak, 0); // a job's call ran: front calls may jump again
             if (jobKey is not null) Chat.ChatJobs.SetActivity(jobKey, ""); // thinking again
         }, TaskScheduler.Default);
 
@@ -781,6 +783,7 @@ public sealed class BridgeServer
     {
         var turns = JobTurns.Shared;
         var ticket = tool.ModifiesModel ? turns.Enter(jobKey, tool.Name) : null;
+        Interlocked.Increment(ref _jobsWaiting);
         bool waited = false, got = false, syncing = false, givingWay = false;
         var started = DateTime.UtcNow;
         var gaveWaySince = default(DateTime);
@@ -818,7 +821,8 @@ public sealed class BridgeServer
                     else Chat.ChatJobs.SetActivity(jobKey, "");
                 }
                 // A read lets a change that has waited for Revit a while go first; otherwise it runs between changes.
-                if (!userFirst && Jobs.Running is null && !_dispatcher.IsRunning && !SyncPending && turns.RestLeft == TimeSpan.Zero
+                // A call at the front of the line (the main chat's, the desktop app's: TakeFrontTurnAsync) goes first.
+                if (!userFirst && !FrontWaiting && Jobs.Running is null && !_dispatcher.IsRunning && !SyncPending && turns.RestLeft == TimeSpan.Zero
                     && (ticket is not null || !turns.ChangeOverdue(ReadYieldsAfter)) && Jobs.TryCreate(tool.Name, out _) is { } job)
                 {
                     var keep = ticket;
@@ -852,9 +856,78 @@ public sealed class BridgeServer
         catch (OperationCanceledException) { return (null, null); }
         finally
         {
+            Interlocked.Decrement(ref _jobsWaiting);
             if (ticket is not null) turns.Leave(ticket);
             // Gave up waiting (cancelled or too long): back to thinking. A call that got Revit says so until it ends.
             if (!got && waited) Chat.ChatJobs.SetActivity(jobKey, "");
+        }
+    }
+
+    // ---- The front of the line ---------------------------------------------------------------------------------------
+
+    private readonly SemaphoreSlim _frontGate = new(1, 1);
+    private int _frontWaiting, _frontStreak, _jobsWaiting;
+
+    /// <summary>Front calls in a row before a waiting job's call goes first once.</summary>
+    internal const int FrontStreakMax = 3;
+
+    /// <summary>A front call waits for Revit: the jobs' next calls let it go first.</summary>
+    private bool FrontWaiting => Volatile.Read(ref _frontWaiting) > 0;
+
+    /// <summary>How long a front call waits for the call Revit runs now to end before it says Revit is busy.</summary>
+    internal static readonly TimeSpan FrontWait = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// A call that isn't a parallel job's (the main chat shown in the pane, the desktop app, a Claude outside Revit): one
+    /// at a time, it waits for the call Revit runs now (and a sync) to end, with no breather, and goes before the jobs'
+    /// next calls. So control calls and quick looks no longer need someone to hunt for a free moment (bug 182: 15+
+    /// minutes of retries to get a pause, an update or a new job in while jobs ran back to back). After
+    /// <see cref="FrontStreakMax"/> front calls in a row a waiting job's call goes first once, so jobs aren't starved.
+    /// Null when Revit stayed busy for <see cref="FrontWait"/> or the caller went away.
+    /// </summary>
+    private async Task<Job?> TakeFrontTurnAsync(IRevitTool tool, CancellationToken ct)
+    {
+        var started = DateTime.UtcNow;
+        var entered = false;
+        Interlocked.Increment(ref _frontWaiting);
+        try
+        {
+            if (!await _frontGate.WaitAsync(FrontWait, ct).ConfigureAwait(false)) return null;
+            entered = true;
+            var waitedForJob = false;
+            while (DateTime.UtcNow - started < FrontWait)
+            {
+                ct.ThrowIfCancellationRequested();
+                // Fair to the jobs: after a few front calls in a row, a job that waits gets one call in first.
+                var letJobGo = FrontStreakMax <= Volatile.Read(ref _frontStreak) && Volatile.Read(ref _jobsWaiting) > 0 && !waitedForJob;
+                if (letJobGo)
+                {
+                    waitedForJob = true;
+                    Interlocked.Decrement(ref _frontWaiting);
+                    try
+                    {
+                        var until = DateTime.UtcNow.AddSeconds(30);
+                        while (Volatile.Read(ref _frontStreak) != 0 && DateTime.UtcNow < until) await Task.Delay(100, ct).ConfigureAwait(false);
+                    }
+                    finally { Interlocked.Increment(ref _frontWaiting); }
+                    continue;
+                }
+                if (Jobs.Running is null && !_dispatcher.IsRunning && !SyncPending && Jobs.TryCreate(tool.Name, out _) is { } job)
+                {
+                    Interlocked.Increment(ref _frontStreak);
+                    var waited = (int)(DateTime.UtcNow - started).TotalSeconds;
+                    if (waited >= 5) ActivityLog.Note("front_turn", $"{tool.Name} waited {waited} s at the front of the line");
+                    return job;
+                }
+                await Task.Delay(50, ct).ConfigureAwait(false);
+            }
+            return null;
+        }
+        catch (OperationCanceledException) { return null; }
+        finally
+        {
+            Interlocked.Decrement(ref _frontWaiting);
+            if (entered) _frontGate.Release();
         }
     }
 

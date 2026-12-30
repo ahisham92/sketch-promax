@@ -1109,6 +1109,17 @@ internal sealed partial class ChatPane
         if (_s.UpdateHold.Length > 0)
         {
             var release = JobPause.UpdateHoldEnds(staged, _s.UpdateHeldSince, now);
+            // Waited a few minutes for the jobs at work: they pause at the end of their current step by themselves, the
+            // update goes in, and they carry on from there (bug 182: nobody has to hunt for a free moment).
+            if (release == JobPause.HoldGoes.Wait && JobPause.UpdatePausesNow(JobPause.On, _runs.Count, _s.UpdateHeldSince, now))
+            {
+                Tools.ActivityLog.Note("update_pauses_jobs", $"{_s.UpdateHold}: waited {(int)(now - _s.UpdateHeldSince).TotalMinutes} min for {_runs.Count} job(s); they pause at their next step end");
+                Note($"Sketch ProMax {_s.UpdateHold} goes in now: the jobs pause as each finishes its current step in Revit and carry on by themselves right after. Nothing is lost.");
+                _s.UpdateHold = "";
+                _s.UpdateHeldSince = default;
+                PauseAll(JobPause.ForUpdate);
+                return;
+            }
             if (release == JobPause.HoldGoes.Wait) return;
             if (release == JobPause.HoldGoes.GaveUp)
             {
@@ -1126,8 +1137,8 @@ internal sealed partial class ChatPane
         _s.UpdateHold = ready;
         _s.UpdateHeldSince = now;
         Tools.ActivityLog.Note("update_waits", $"{ready}: waits for {_runs.Count} job(s) at work; nothing is paused");
-        Note($"Sketch ProMax {ready} is ready. It goes in once no job is at work: the jobs working now carry on, nothing is paused or cut off, " +
-             $"and jobs waiting to start begin right after it (or in {UpdateHoldMax.TotalMinutes:0} minutes at most).");
+        Note($"Sketch ProMax {ready} is ready. It goes in once no job is at work, or in {JobPause.UpdatePauseAfter.TotalMinutes:0} minutes: then the jobs " +
+             "pause as each finishes its current step and carry on by themselves right after. Nothing is lost.");
         Save();
     }
 

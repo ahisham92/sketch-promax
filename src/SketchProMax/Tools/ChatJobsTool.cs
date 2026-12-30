@@ -32,7 +32,7 @@ public sealed class ChatJobsTool : IRevitTool
         "that links it: give each job its model (model=its title); jobs in different windows really work at once. Not a model change.";
     public string PropertiesJson => """
     {
-      "action": {"type": "string", "enum": ["start", "list", "message", "stop", "ask"], "description": "Default list. A job (not the main chat) may use list, ask and message."},
+      "action": {"type": "string", "enum": ["start", "list", "message", "stop", "ask", "pause", "continue"], "description": "Default list. A job (not the main chat) may use list, ask and message. pause: every job pauses at the end of its current step in Revit (Revit is then free to sync or update); continue: they carry on from there. A Claude outside Revit (the desktop app) may list, start, message, pause and continue, but not stop."},
       "question": {"type": "string", "description": "ask (from a job): what you need from that job, e.g. 'the ids of the grids you read'."},
       "forward": {"type": "boolean", "description": "ask: true to also pass the question on when the job is still working; it messages you the answer when its current run ends."},
       "title": {"type": "string", "description": "start: a few words the user sees on the card, e.g. 'Sheets for levels 1-5'."},
@@ -82,7 +82,7 @@ public sealed class ChatJobsTool : IRevitTool
     /// The call's answer. <paramref name="coordinator"/>: the main chat of the pane called it (the bridge says so); only
     /// then may it start, message or stop jobs.
     /// </summary>
-    internal static ToolResult Answer(ToolArgs args, bool coordinator, string? jobKey = null)
+    internal static ToolResult Answer(ToolArgs args, bool coordinator, string? jobKey = null, bool outside = false)
     {
         var action = (Str(args, "action") ?? "list").Trim().ToLowerInvariant();
         // The calling chat's own board: the shown chat's, or that of a chat working in the background (its chat key).
@@ -90,12 +90,21 @@ public sealed class ChatJobsTool : IRevitTool
         var limit = ChatJobs.Limit;
         if (action == "list")
             return board is null ? ToolResult.Ok(new { jobs = "No chat is open in the Sketch ProMax pane, so there are no jobs." }) : new ToolResult(board.Describe(limit));
-        if (action is not ("start" or "message" or "stop" or "ask")) return ToolResult.Error("action is start, list, message, stop or ask.");
+        if (action is not ("start" or "message" or "stop" or "ask" or "pause" or "continue")) return ToolResult.Error("action is start, list, message, stop, ask, pause or continue.");
         // A job working with its teammates: it asks one for what it found, or tells one something.
         if (jobKey is not null && !JobBoard.IsChatKey(jobKey) && board?.FindKey(jobKey) is { } me) return Teamwork(board, me, action, args, jobKey);
         if (action == "ask") return ToolResult.Error("ask is for a job asking another job; the main chat reads a job's report with action=list.");
         if (!coordinator || board is null)
             return ToolResult.Error("Jobs run only from the main chat of the Sketch ProMax pane in Revit. Do the work here yourself instead.");
+        // Pause all / Continue, like the button under the message box: needs nothing from Revit, so it works while jobs run (bug 182).
+        if (action is "pause" or "continue")
+        {
+            var said = Chat.ChatPane.PauseFromCall(action == "pause", outside ? "a Claude outside Revit" : "the main chat");
+            return said is null ? ToolResult.Error("No chat is open in the Sketch ProMax pane.") : ToolResult.Ok(new { done = true, note = said });
+        }
+        // Only the user, or the main chat they talk to, ends a job (bug 169).
+        if (outside && action == "stop")
+            return ToolResult.Error("A job is stopped only by the user (Stop on its card) or the main chat in Revit. To hold the jobs, use action=pause; to change what one does, message it.");
         if (!ChatJobs.CoordinatorFor(jobKey))
             return ToolResult.Error(SimpleChatRefusal);
         if (!ClaudeCli.JobsAvailable)

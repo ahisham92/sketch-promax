@@ -38,3 +38,18 @@ internal static class GiveWayTests
         check("give way: the stop says nothing was kept and to carry on smaller", text.Contains("10 s") && text.Contains("Nothing") && text.Contains("smaller steps"), text);
     }
 }
+
+/// <summary>Getting a moment in Revit (bug 182): an update pauses the jobs at work by itself after a few minutes.</summary>
+internal static class FrontTurnTests
+{
+    public static void Run(Action<string, bool, string> check)
+    {
+        var t0 = new DateTime(2026, 12, 30, 15, 0, 0, DateTimeKind.Utc);
+        var after = t0 + SketchProMax.Chat.JobPause.UpdatePauseAfter;
+        check("update: waits a little for the jobs at work", !SketchProMax.Chat.JobPause.UpdatePausesNow(false, 2, t0, t0.AddMinutes(1)), "");
+        check("update: then pauses them at their next step end by itself", SketchProMax.Chat.JobPause.UpdatePausesNow(false, 2, t0, after), "");
+        check("update: nothing to pause when no job is at work", !SketchProMax.Chat.JobPause.UpdatePausesNow(false, 0, t0, after), "");
+        check("update: not again while already paused", !SketchProMax.Chat.JobPause.UpdatePausesNow(true, 2, t0, after), "");
+        check("update: not before it started waiting", !SketchProMax.Chat.JobPause.UpdatePausesNow(false, 2, default, after), "");
+    }
+}
