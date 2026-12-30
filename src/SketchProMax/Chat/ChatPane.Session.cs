@@ -22,6 +22,9 @@ internal sealed partial class ChatPane
         public bool HeldNoted;
         /// <summary>Another Revit window held this chat when this one last looked: taking it then carries its paused jobs on (bug 178).</summary>
         public bool Elsewhere;
+        /// <summary>JobLife (bug 189): when each run's process was first seen ended, and when each job was carried on again.</summary>
+        public readonly Dictionary<int, DateTime> DeadSince = new();
+        public readonly Dictionary<int, List<DateTime>> Revived = new();
         public ChatEngine? Engine;
         public Turn? Turn;
         /// <summary>Holds phone answers a moment while more of the same batch are being answered (PhoneTabAnswered).</summary>

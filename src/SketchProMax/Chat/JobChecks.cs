@@ -320,12 +320,18 @@ internal static class JobWatch
     /// </summary>
     public static string Judge(ChatJob job, DateTime now)
     {
-        if (job.State != JobBoard.Running || job.Activity is JobBoard.Syncing or JobBoard.Applying or JobBoard.Reading or JobBoard.Blocked or JobBoard.GivingWay) return Fine;
+        if (job.State != JobBoard.Running) return Fine;
         var quiet = now - LastMove(job);
+        // Waiting on Revit isn't the job's doing, but not for ever: an activity no call ended in an hour is judged too (bug 189).
+        if (job.Activity == JobBoard.Applying) return Fine;
+        if (job.Activity is JobBoard.Syncing or JobBoard.Reading or JobBoard.Blocked or JobBoard.GivingWay && quiet < ActivityMax) return Fine;
         var last = job.Items.LastOrDefault(i => i.Kind != "note");
         if (last is { Kind: "assistant" } && last.Text.Trim().Length >= ReportLength && quiet >= Hung) return Finished;
         return quiet >= Stuck ? Stopped : Fine;
     }
+
+    /// <summary>Longest a job's Revit activity (a sync, a wait for Revit) keeps it from being judged.</summary>
+    public static readonly TimeSpan ActivityMax = TimeSpan.FromHours(1);
 
     /// <summary>The note on a job finished here.</summary>
     public const string FinishedNote = "Its report was written but its run didn't end, so it was finished here with that report.";
@@ -391,4 +397,50 @@ internal static class FreeWorkers
 
     private static readonly Regex OwnLine = new(@"^[ \t>*_`]*no split(?:\b[^\n]{0,200})?$\r?\n?", RegexOptions.IgnoreCase | RegexOptions.Multiline);
     private static readonly Regex AtEnd = new(@"[ \t]+[*_`]*no split[.!]?[*_`]*\s*$", RegexOptions.IgnoreCase);
+}
+
+
+/// <summary>
+/// Jobs marked as at work that nothing works on (bug 189, 30 Dec 2026: jobs 26 to 28 of a port model's chat were still
+/// "running" with no AI process behind them, held all three worker places, and jobs 29 to 32 never started). Checked
+/// every 30 s off Revit's thread by the window that holds the chat: a job with no run in this window (its run was lost
+/// in a hand-over between windows or versions) or whose AI process has ended without a word is carried on from where it
+/// was; after <see cref="MaxRevives"/> tries in an hour its place is freed instead. A job that thinks for a long time
+/// has a live process and is left to JobWatch. Needs no WPF or Revit (the unit tests compile this file).
+/// </summary>
+internal static class JobLife
+{
+    /// <summary>A job at work with no run in this window, quiet this long: its run was lost.</summary>
+    public static readonly TimeSpan OrphanAfter = TimeSpan.FromMinutes(3);
+
+    /// <summary>A run whose process ended this long ago with no exit seen: it is dead.</summary>
+    public static readonly TimeSpan DeadAfter = TimeSpan.FromMinutes(1);
+
+    /// <summary>Tries to carry a job on within <see cref="ReviveWindow"/> before its place is freed.</summary>
+    public const int MaxRevives = 3;
+    public static readonly TimeSpan ReviveWindow = TimeSpan.FromHours(1);
+
+    public const string Fine = "", Orphan = "orphan", Dead = "dead";
+
+    /// <summary>What is wrong with an active job: no run here and quiet (<see cref="Orphan"/>), a dead process (<see cref="Dead"/>), else <see cref="Fine"/>.</summary>
+    public static string Verdict(ChatJob job, bool hasRun, bool processAlive, DateTime? deadSince, DateTime now)
+    {
+        if (!job.Active || job.Paused) return Fine;
+        if (!hasRun) return now - JobWatch.LastMove(job) >= OrphanAfter ? Orphan : Fine;
+        if (processAlive) return Fine;
+        return deadSince is { } since && now - since >= DeadAfter ? Dead : Fine;
+    }
+
+    /// <summary>True when the job has been carried on <see cref="MaxRevives"/> times in the last hour: free its place instead.</summary>
+    public static bool GiveUp(IReadOnlyList<DateTime> revived, DateTime now) => revived.Count(t => now - t < ReviveWindow) >= MaxRevives;
+
+    /// <summary>Why, in the job's words.</summary>
+    public static string Why(string verdict) => verdict == Orphan
+        ? "no AI process was working on it (its run was lost, likely while the chat moved between windows or versions)"
+        : "its AI process ended without a word";
+
+    /// <summary>What the coordinator hears when a job's place is freed.</summary>
+    public static string GaveUpReport(string verdict) =>
+        $"It was marked as at work but {Why(verdict)}, {MaxRevives} times within an hour, so its place was freed for the next job. " +
+        "Give the rest of its work again (smaller parts) if it isn't done.";
 }

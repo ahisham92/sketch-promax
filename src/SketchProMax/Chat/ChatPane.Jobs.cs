@@ -500,7 +500,8 @@ internal sealed partial class ChatPane
         try
         {
             var file = _conv.File;
-            if (file.Length > 0 && System.IO.File.Exists(file) && System.IO.File.GetLastWriteTimeUtc(file) > _conv.SavedStamp && ChatStore.Read(file) is { } theirs)
+            // Always the newest saved list, also when this window saved over it in between (bug 189).
+            if (file.Length > 0 && System.IO.File.Exists(file) && ChatStore.Read(file) is { } theirs)
                 ChatStore.MergeNewer(_conv, theirs, jobsHeldByThem: true);
         }
         catch (Exception) { /* this window's copy of the jobs stands */ }
@@ -1204,6 +1205,80 @@ internal sealed partial class ChatPane
             Tools.ActivityLog.Note("job_watch", $"job {run.Job.Number} {verdict}");
             Report(run.Job);
         }
+    }
+
+    // ---- Jobs nothing works on (bug 189) ---------------------------------------------------------------------------
+
+    /// <summary>Every 30 s, off Revit's thread: wakes <see cref="JobLifeCheck"/> on the pane's dispatcher.</summary>
+    private System.Threading.Timer? _lifeTimer;
+
+    private void StartJobLife()
+    {
+        if (_sample || _lifeTimer is not null) return;
+        _lifeTimer = new System.Threading.Timer(_ =>
+        {
+            try { Dispatcher.BeginInvoke(new Action(JobLifeCheck)); }
+            catch (Exception) { /* the pane is gone */ }
+        }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private void StopJobLife()
+    {
+        _lifeTimer?.Dispose();
+        _lifeTimer = null;
+    }
+
+    /// <summary>
+    /// In every chat this window holds: a job marked as at work with no run here, or whose AI process has ended, is carried
+    /// on from where it was (or, after JobLife.MaxRevives tries in an hour, its place is freed), so the jobs waiting
+    /// behind it start. Logged as job_revived / job_freed.
+    /// </summary>
+    private void JobLifeCheck()
+    {
+        if (_sample || _stopped || _handedOver) return;
+        try
+        {
+            foreach (var s in Sessions.ToList())
+                In(s, () =>
+                {
+                    if (_board is not { } board || JobPause.On) return;
+                    var now = DateTime.UtcNow;
+                    var active = board.Snapshot().Where(j => j.Active && !j.Paused).ToList();
+                    if (active.Count == 0) { _s.DeadSince.Clear(); return; }
+                    if (!HoldsChat()) return; // the window that holds the chat runs its jobs (bug 166)
+                    var changed = false;
+                    foreach (var job in active)
+                    {
+                        var run = _runs.Values.FirstOrDefault(r => r.Job.Number == job.Number);
+                        var alive = run?.Engine.IsAlive ?? false;
+                        if (run is null || alive) _s.DeadSince.Remove(job.Number);
+                        else if (!_s.DeadSince.ContainsKey(job.Number)) _s.DeadSince[job.Number] = now;
+                        var verdict = JobLife.Verdict(job, run is not null, alive, _s.DeadSince.TryGetValue(job.Number, out var since) ? since : null, now);
+                        if (verdict == JobLife.Fine) continue;
+                        _s.DeadSince.Remove(job.Number);
+                        if (run is not null) EndRun(run, kill: true);
+                        if (!_s.Revived.TryGetValue(job.Number, out var tries)) _s.Revived[job.Number] = tries = [];
+                        if (JobLife.GiveUp(tries, now))
+                        {
+                            if (board.Find(job.Number) is { } mine)
+                            {
+                                board.RunEnded(mine, false, JobLife.GaveUpReport(verdict), now);
+                                Report(mine);
+                            }
+                            Tools.ActivityLog.Note("job_freed", $"job {job.Number}: {JobLife.Why(verdict)}; place freed after {JobLife.MaxRevives} tries");
+                        }
+                        else
+                        {
+                            tries.Add(now);
+                            if (board.CutOff(job.Number, now, JobLife.Why(verdict))) board.Message(job.Number, JobPause.CutOffCarryOn, now);
+                            Tools.ActivityLog.Note("job_revived", $"job {job.Number}: {JobLife.Why(verdict)}; carried on from where it was");
+                        }
+                        changed = true;
+                    }
+                    if (changed) { JobsChanged(); Save(); }
+                });
+        }
+        catch (Exception) { /* tried again in 30 s */ }
     }
 
     private HashSet<int> _shareOffered => _s.ShareOffered;

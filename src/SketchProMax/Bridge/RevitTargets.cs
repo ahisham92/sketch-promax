@@ -25,6 +25,16 @@ internal sealed record ConnectorCaller(bool FromChat, string? Job, int? Preferre
 /// </summary>
 internal sealed class RevitTargets
 {
+    /// <summary>A job's call waits this many more times for a busy Revit, <see cref="JobActivatePause"/> apart (bug 189).</summary>
+    internal const int JobActivateRetries = 6;
+    internal static readonly TimeSpan JobActivatePause = TimeSpan.FromSeconds(10);
+
+    /// <summary>What a job hears when Revit stayed busy through every try: wait and call again, never end the run.</summary>
+    internal const string JobRevitBusy =
+        "Revit was busy for about three minutes (most likely synchronizing with central, or another long operation of its own), so nothing was run. " +
+        "This is not an error in your work: don't end your run and don't ask the user. Call the same tool again with the same arguments; " +
+        "if Revit is still busy, do any reading or planning that doesn't need Revit meanwhile and call it again after that.";
+
     /// <summary>
     /// A model with no file behind it: a new one (no path) or a detached copy (Revit gives its bare name, "X_detached.rvt").
     /// A cloud model's path is not a disk path but it is saved.
@@ -188,6 +198,16 @@ internal sealed class RevitTargets
         {
             var activate = await SendAsync(target.Pipe, JsonSerializer.Serialize(new { method = "activate_document", title = chosen.Model }), 5000, ct,
                 readTimeoutMs: 15000).ConfigureAwait(false);
+            // A job's wait for a Revit busy with a sync (or another long operation) is tried again, for a few minutes, rather
+            // than ending its run (bug 189: jobs 27 and 28 waited 20 s while the model synchronized, gave up, and never came back).
+            for (var retry = 0; activate is null && _caller.Job is { Length: > 0 } && retry < JobActivateRetries && !ct.IsCancellationRequested; retry++)
+            {
+                await Task.Delay(JobActivatePause, ct).ConfigureAwait(false);
+                activate = await SendAsync(target.Pipe, JsonSerializer.Serialize(new { method = "activate_document", title = chosen.Model }), 5000, ct,
+                    readTimeoutMs: 15000).ConfigureAwait(false);
+            }
+            if (activate is null && _caller.Job is { Length: > 0 })
+                return Text(JobRevitBusy, true);
             // Revit answers within about 12 s with the reason when it can't switch (a dialog, an edit mode); no answer at
             // all means even the add-in's connection thread didn't get to answer.
             if (activate is null)
