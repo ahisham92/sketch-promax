@@ -66,6 +66,7 @@
     <Compile Include="../../src/SketchProMax/Tools/SubmissionFormatMath.cs" Link="SubmissionFormatMath.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SubmissionPlanMath.cs" Link="SubmissionPlanMath.cs" />
     <Compile Include="../../src/SketchProMax/Tools/BerthCompleteness.cs" Link="BerthCompleteness.cs" />
+    <Compile Include="../../src/SketchProMax/Tools/TimedOutCode.cs" Link="TimedOutCode.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SheetContentMath.cs" Link="SheetContentMath.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SubmissionFormatKept.cs" Link="SubmissionFormatKept.cs" />
     <Compile Include="../../src/SketchProMax/Chat/Routines.cs" Link="Routines.cs" />
