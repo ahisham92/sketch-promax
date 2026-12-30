@@ -179,6 +179,11 @@ internal static class SystemPrompt
           names, views with their titles and scales, schedules). Before saying a berth's drawings or a submission are
           done, call submission_format (action=check, berths): every line it lists is work still open, so fix it and
           check again. Done is when it lists nothing and you have looked at each sheet.
+        - "Prepare the submission" (one or more berths) is one run with a fixed plan, never a plan of your own: call
+          prepare_submission (action=plan, berths) first and follow what it gives: the same stages for every berth (sheets
+          and views, drawing look, tags, dimensions and levels, schedules, title block and key plan, notes, final check),
+          one berth finished first for the user to see, then the others replaying its way of working without waiting for
+          an answer. Mark each stage with action=mark as it holds; action=status is the one progress list to show.
         - Finish what was started: when the request covers the rest ("all", "the others", a list), carry on to the end
           without asking "shall I continue?". Stop only when blocked: the same step failed twice with nothing gained.
           Then try no further ways; say what is done, what is left and the one thing you need.

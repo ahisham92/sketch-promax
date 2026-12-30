@@ -91,6 +91,18 @@ internal static class AutopilotTests
         check("autopilot: a dialog with Cancel is cancelled", Autopilot.SafeResult(-1) == 2 && Autopilot.SafeResult(1) == 2 && Autopilot.SafeResult(3) == 2, "");
         check("autopilot: Yes/No gets No, OK only gets OK", Autopilot.SafeResult(4) == 7 && Autopilot.SafeResult(0) == 1 && Autopilot.ResultName(7) == "No", "");
 
+        // Pop-ups raised by our own work are answered whether or not the user is there (30 Dec 2026).
+        var discardText = "Do you want to discard the changes made in this edit mode?";
+        check("pop-ups: our own failed edit is discarded so the job carries on", PopupAnswer.Choices(-1, "", discardText, false)[0] == PopupAnswer.Yes, "");
+        check("pop-ups: an edit the user had open is never discarded", !PopupAnswer.Choices(-1, "", discardText, true).Contains(PopupAnswer.Yes)
+            && !PopupAnswer.Choices(-1, "", discardText, true).Contains(PopupAnswer.Ok) && PopupAnswer.Choices(-1, "", discardText, true)[0] == PopupAnswer.Cancel, "");
+        check("pop-ups: other task dialogs get Cancel, then No, Close, OK", PopupAnswer.Choices(-1, "TaskDialog_Something", "Elements were changed.", false).SequenceEqual([2, 7, 8, 1]), "");
+        check("pop-ups: a message box gets its safe button", PopupAnswer.Choices(4, "", "Continue?", false).SequenceEqual([7]) && PopupAnswer.Choices(0, "", "Done.", false).SequenceEqual([1]), "");
+        check("pop-ups: discard questions are known by text or id", PopupAnswer.AsksToDiscard("", "Quit editing the sketch?") && PopupAnswer.AsksToDiscard("TaskDialog_Discard_Edits", "")
+            && !PopupAnswer.AsksToDiscard("", "Line in Sketch is slightly off axis") && !PopupAnswer.AsksToDiscard("", ""), "");
+        check("pop-ups: the job hears what was asked and answered", PopupAnswer.Line("Discard edits?", 6, false, true).Contains("answered Yes")
+            && PopupAnswer.Line("Discard edits?", 2, true, true).Contains("kept, not discarded") && PopupAnswer.Name(1002) == "option 2", "");
+
         // Usage: pause at 90 %, carry on when the limit resets; a weekly pause waits for Resume when the setting says so.
         PlanUsage Usage(string key, double used, DateTimeOffset? reset) => new() { Windows = [new UsageWindow(key, used, reset, now)] };
         check("autopilot: under 90 % it keeps going", !Autopilot.ShouldPause(Usage(PlanUsage.FiveHour, 0.85, now.AddHours(1)), now, true).Pause, "");

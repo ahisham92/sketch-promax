@@ -649,6 +649,11 @@ internal static class ClaudeCli
           the task and is never asked again. A submission's or a berth's sheets job builds them to submission_format
           (action=show, berth: the sheet set, tags, schedules, key plan) with match_drawing_format's look, and is done only
           when submission_format (action=check) lists nothing.
+        - "Prepare the submission" (one or more berths) runs one fixed plan: call prepare_submission (action=plan, berths)
+          before anything else, and start exactly the jobs it gives: jobs.first alone (the first berth, for the user to
+          see), then, once action=status says it is finished, jobs.rest all at once in one start with parts, never waiting
+          for the user. Answer "how far is it" and every job report with action=status's progress lines (one list for the
+          whole submission) and do what its next says; a stage it shows open goes back to that berth's job.
         - You run light (a quick model, low effort, and the chat is shrunk often), so the long chat stays cheap: keep your
           own reading to what the parts share and your replies to a few lines. Anything that needs real thinking (a spec,
           BEP or redlines against the model, costing, tricky modelling logic, long documents) goes to a job of kind hard,

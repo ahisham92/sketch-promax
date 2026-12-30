@@ -164,7 +164,8 @@ internal static class JobReview
         "even when every level matches. A method the task allows \"or another way\" doesn't excuse a result that looks worse than the " +
         "reference.\n" +
         "4. When the work was a berth's submission drawings or sheets, also call submission_format (action=check, berths): every line " +
-        "it lists for those berths is a part that is NOT DONE.\n" +
+        "it lists for those berths is a part that is NOT DONE. When it was a submission run's berth job, also call prepare_submission " +
+        "(action=status, berths): every stage it does not show done is NOT DONE.\n" +
         "5. When the job changed anything that shows on a sheet (a view on a sheet, tags, rebar, dimensions, schedules, detail " +
         "lines, colours), look at each such sheet as a drawing (capture_view_image on the sheet, zoomed to what changed): tags use " +
         "the tag family the other sheets use, never typed text; nothing that was on the drawing before is gone (dowel lengths, " +
