@@ -53,6 +53,29 @@ internal sealed class UserQuestion
 /// </summary>
 internal static class AskRules
 {
+    /// <summary>
+    /// Added to the user's own message while questions are open (bug 167): on 30 Dec the user wrote "carry on without waiting
+    /// for my answers ... leave REV and DRAWING NUMBER-LOD as they are", the four questions that message settled stayed open,
+    /// went to the phone again after an update, and the user answered them all again. The coordinator closes what the message
+    /// answers or overrides. "" when none is open, or when the message is itself the answer to one ("Answered Q2: ...").
+    /// </summary>
+    public static string OpenQuestionsNote(string text, IEnumerable<UserAsk> open)
+    {
+        var list = open.Where(q => q.Open).OrderBy(q => q.Number).ToList();
+        var t = (text ?? "").TrimStart();
+        if (list.Count == 0 || t.StartsWith("Answered Q", StringComparison.OrdinalIgnoreCase)) return "";
+        var lines = string.Join("\n", list.Select(q => $"Q{q.Number}: {OneLine(q.Text, 200)}"));
+        return "\n\n[Sketch ProMax, not typed by the user: these questions are still open in the Questions tab:\n" + lines +
+               "\nWhere this message answers, overrides or makes one moot, act on that and close it (chat_questions action=close " +
+               "number=N), telling the job that asked, so it is never shown or asked again. Leave the others open.]";
+    }
+
+    private static string OneLine(string text, int max)
+    {
+        var t = System.Text.RegularExpressions.Regex.Replace(text ?? "", @"\s+", " ").Trim();
+        return t.Length > max ? t.Substring(0, max) + "…" : t;
+    }
+
     /// <summary>A question waits this long for others to go out with it.</summary>
     public static readonly TimeSpan Gather = TimeSpan.FromSeconds(30);
 
