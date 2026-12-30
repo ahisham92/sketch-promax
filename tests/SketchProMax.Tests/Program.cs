@@ -192,6 +192,7 @@ TwoModelTests.Run((name, ok, detail) => Check(name, ok, detail));
 RunningCallTests.Run((name, ok, detail) => Check(name, ok, detail));
 CrashTimingTests.Run((name, ok, detail) => Check(name, ok, detail));
 CrashedCodeTests.Run((name, ok, detail) => Check(name, ok, detail));
+CrashSignsTests.Run((name, ok, detail) => Check(name, ok, detail));
 FreezeTests.Run((name, ok, detail) => Check(name, ok, detail));
 RevitTimeTests.Run((name, ok, detail) => Check(name, ok, detail));
 ScriptHintTests.Run((name, ok, detail) => Check(name, ok, detail));
