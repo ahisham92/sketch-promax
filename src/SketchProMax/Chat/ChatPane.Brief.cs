@@ -32,6 +32,8 @@ internal sealed partial class ChatPane
         if (_install is null || !PromptBriefs.ShouldPlan(_briefMode, text)) return false;
         // A small ask about what is selected or shown, or a correction of the last answer: it runs at once (ChatFocus).
         if (FocusHint(text, attachments).Length > 0) return false;
+        // An answer to the chat's own open questions runs as typed: the work waits on no new card (bug 163).
+        if (PromptBriefs.AnswersOpenQuestions(text, _conv.Questions, DateTime.UtcNow)) return false;
         var turn = _turn = new Turn { Planning = true, Cancel = new CancellationTokenSource() };
         _lastActivity = DateTime.UtcNow;
         ShowStatus("Reading the model to write a brief. Nothing changes yet…");
@@ -108,6 +110,12 @@ internal sealed partial class ChatPane
         var brief = PromptBriefs.FromStored(item.Brief) ?? new PromptBrief { Request = item.Text, Prompt = item.Text };
         var editing = false;
         TextBox? editor = null;
+        // A brief runs by itself after a short wait unless the user holds it (bug 162): on 30 Dec plan cards waited 40 and
+        // 90 minutes for a press while the user was away or Revit wasn't responding, and nothing moved.
+        var runsAt = PromptBriefs.AutoRunAt(item.Time, brief, DateTime.UtcNow);
+        var held = false;
+        System.Windows.Threading.DispatcherTimer? countdown = null;
+        TextBlock? countdownText = null;
 
         Button Pill(string text, bool primary, string help, Action click)
         {
@@ -147,8 +155,10 @@ internal sealed partial class ChatPane
             head.Children.Add(title);
             panel.Children.Add(head);
 
+            var autoRun = pending && !held && !editing && runsAt is not null;
             var line = item.State switch
             {
+                "pending" when autoRun => PromptBriefs.CountdownLine(runsAt!.Value, DateTime.UtcNow, brief),
                 "pending" => "Nothing changes in the model until you choose.",
                 "run" => "You ran this brief.",
                 "edited" => "You ran your edited brief.",
@@ -159,6 +169,23 @@ internal sealed partial class ChatPane
             var sub = Brand.Text(line, Brand.K.Muted, ChatUi.SmallSize);
             sub.Margin = new Thickness(0, 0, 0, ChatUi.S2);
             panel.Children.Add(sub);
+            countdownText = autoRun ? sub : null;
+            if (autoRun && countdown is null)
+            {
+                countdown = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                countdown.Tick += (_, _) =>
+                {
+                    if (item.State != "pending" || held || editing) { countdown?.Stop(); countdown = null; return; }
+                    var now = DateTime.UtcNow;
+                    if (now < runsAt!.Value) { if (countdownText is not null) countdownText.Text = PromptBriefs.CountdownLine(runsAt.Value, now, brief); return; }
+                    // Busy answering or still setting up: try again next second, so it runs as soon as it can.
+                    if (_turn is not null || _setup != Setup.Ready || _stopped) return;
+                    countdown?.Stop();
+                    countdown = null;
+                    Choose(item, brief, BriefChoice.RunBrief, null, Render);
+                };
+                countdown.Start();
+            }
 
             if (!failed && !editing)
             {
@@ -246,6 +273,7 @@ internal sealed partial class ChatPane
             {
                 row.Children.Add(Pill("Run this", true, "Runs the brief above, with your answers. Running it approves the task: its steps don't ask again in Revit, except risky ones.", () => Choose(item, brief, BriefChoice.RunBrief, null, Render)));
                 row.Children.Add(Pill("Edit", false, "Opens the brief as text to change before running it.", () => { editing = true; Render(); }));
+                if (autoRun) row.Children.Add(Pill("Hold", false, "Stops the countdown: the brief waits until you choose.", () => { held = true; Render(); }));
                 row.Children.Add(Pill("Run as I typed", false, "Runs your message exactly as you typed it, without the brief.", () => Choose(item, brief, BriefChoice.RunAsTyped, null, Render)));
             }
             else if (failed)

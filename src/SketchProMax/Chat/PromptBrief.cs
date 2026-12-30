@@ -131,6 +131,41 @@ internal static class PromptBriefs
         return null;
     }
 
+    /// <summary>How long a brief card waits before it runs by itself (bug 162): one with questions waits longer, then runs with the suggested answers.</summary>
+    public static readonly TimeSpan AutoRunPlain = TimeSpan.FromSeconds(60), AutoRunAsked = TimeSpan.FromSeconds(120);
+
+    /// <summary>A card older than this when shown (an old chat reopened) never runs by itself.</summary>
+    public static readonly TimeSpan AutoRunStale = TimeSpan.FromMinutes(10);
+
+    /// <summary>When a brief card made at <paramref name="made"/> runs by itself, or null when it doesn't (no brief, a stale card).</summary>
+    public static DateTime? AutoRunAt(DateTime made, PromptBrief brief, DateTime now)
+    {
+        if (brief.Prompt.Trim().Length == 0 || made == default) return null;
+        var at = made + (brief.Questions.Count > 0 ? AutoRunAsked : AutoRunPlain);
+        return now - at > AutoRunStale ? null : at;
+    }
+
+    /// <summary>The card's line while it counts down.</summary>
+    public static string CountdownLine(DateTime runsAt, DateTime now, PromptBrief brief)
+    {
+        var left = Math.Max(0, (int)Math.Ceiling((runsAt - now).TotalSeconds));
+        return left == 0 ? "Running it now…" :
+            $"Runs by itself in {left} s{(brief.Questions.Count > 0 ? " with the picked answers" : "")}. Hold or Edit to keep it waiting.";
+    }
+
+    /// <summary>
+    /// True when the message answers the chat's own open questions (bug 163): it goes to the chat as typed, with no plan card
+    /// to press first. On 30 Dec the user answered "which file is the WE CAD?" and the work then waited on a new card.
+    /// Questions asked within <paramref name="within"/> count; a long message is new work and is briefed as usual.
+    /// </summary>
+    public static bool AnswersOpenQuestions(string text, IEnumerable<UserAsk> questions, DateTime now, TimeSpan? within = null)
+    {
+        var words = (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+        if (words == 0 || words > 60) return false;
+        var since = now - (within ?? TimeSpan.FromHours(3));
+        return questions.Any(q => q.Open && q.Version >= since);
+    }
+
     /// <summary>
     /// Whether to make a brief before running <paramref name="text"/>: never when Off, for a short reply to Claude
     /// ("yes", "continue": it answers what Claude proposed) or a short follow-up that carries on with earlier work; always when Always; with Model changes only, not for a

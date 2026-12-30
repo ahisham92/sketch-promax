@@ -183,10 +183,40 @@ internal static class ChatRecall
         lock (EarlierCache)
             if (EarlierCache.TryGetValue(cacheKey, out var had) && DateTime.UtcNow - had.At < TimeSpan.FromMinutes(5)) return had.Text;
         var text = "";
-        try { text = Join(PromptBlock(ChatStore.ForModel(modelKey), modelKey, currentId), SketchProMax.Tools.JobRecipes.DoneOn(modelKey)); }
+        try
+        {
+            var chats = ChatStore.ForModel(modelKey);
+            text = Join(Join(PromptBlock(chats, modelKey, currentId), SketchProMax.Tools.JobRecipes.DoneOn(modelKey)),
+                SentFiles(chats.Where(c => c.Id != currentId), "Files the user sent in this model's earlier chats"));
+        }
         catch (Exception) { }
         lock (EarlierCache) EarlierCache[cacheKey] = (DateTime.UtcNow, text);
         return text;
+    }
+
+    /// <summary>Files listed in <see cref="SentFiles"/>, newest first.</summary>
+    public const int MaxSentFiles = 12;
+
+    /// <summary>
+    /// The files the user attached in <paramref name="chats"/> (bug 163), newest first, each with its path, when, and the start
+    /// of the message it came with, so a job knows which file is for which work. The 30 Dec WE job never saw the WE CAD the
+    /// user had attached, searched the PC, and asked for its path. "" when there are none.
+    /// </summary>
+    public static string SentFiles(IEnumerable<Conversation> chats, string heading = "Files the user sent in this chat")
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var lines = new List<string>();
+        foreach (var item in chats.SelectMany(c => c.Items).Where(i => i.Kind == "user" && i.Files.Count > 0).OrderByDescending(i => i.Time))
+            foreach (var file in item.Files)
+            {
+                if (lines.Count >= MaxSentFiles || string.IsNullOrWhiteSpace(file) || !seen.Add(file)) continue;
+                var said = Regex.Replace(item.Text ?? "", @"\s+", " ").Trim();
+                if (said.Length > 160) said = said.Substring(0, 160) + "…";
+                lines.Add($"- {file} (sent {item.Time.ToLocalTime().ToString("d MMM HH:mm", CultureInfo.InvariantCulture)}{(said.Length > 0 ? ", with: \"" + said + "\"" : "")})");
+            }
+        if (lines.Count == 0) return "";
+        return heading + " (newest first). They are the user's own sources: when the work needs a drawing, model or document, " +
+               "use the one that fits from here before searching elsewhere, and never ask for a file listed here:\n" + string.Join("\n", lines);
     }
 
     /// <summary>The earlier chats' block and the done jobs' list as one block.</summary>

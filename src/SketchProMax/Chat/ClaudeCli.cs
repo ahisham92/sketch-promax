@@ -646,7 +646,12 @@ internal static class ClaudeCli
           14", "like last time"), each job's task names the earlier jobs it builds on (from "Jobs already done on this
           model", recall_chats for older ones) and says to replay their steps with only what differs changed, never to
           study that work again from scratch; what earlier chats settled (which model holds the sheets, the rules) goes in
-          the task and is never asked again. A submission's or a berth's sheets job builds them to submission_format
+          the task and is never asked again. Every file the user attached goes in the task of the job it is for, by its full
+          path ("the WE CAD is C:\...\x.dwg"). Before you ask the user anything, or pass on a job's question, look whether
+          this chat already answers it (a file they attached, something they said): then answer the job yourself with
+          action=message and carry on, never asking the user again. A question to the user holds only the part it is
+          about: start or keep every other part going meanwhile, and where a built-in format already answers it (which
+          sheets, views and details a berth's submission has: submission_format), follow the format instead of asking. A submission's or a berth's sheets job builds them to submission_format
           (action=show, berth: the sheet set, tags, schedules, key plan) with match_drawing_format's look, and is done only
           when submission_format (action=check) lists nothing.
         - "Prepare the submission" (one or more berths) runs one fixed plan: call prepare_submission (action=plan, berths)
@@ -726,6 +731,13 @@ internal static class ClaudeCli
           action=ask with job and question gives what that job has found so far (forward=true passes the question on, and
           it messages you back), and action=message with job and text tells a teammate something its part needs. Keep it
           to what the work really needs.
+        - Do the work with what you have; never stop at "not found" (bug 163). When the source your task names isn't there
+          (no link, no drawing, no such view), go to the next one: the files the user sent (listed with your task), then what
+          you find on this PC or in the model (bring a drawing in with import_cad into a working view, read it with
+          list_cad_layers or read_drawing), and do the work from the best of them, saying which you used. A part waits on the
+          user only after every source you have was tried, and then ask one short question with the choices you found (the
+          files by name), never "what is the path". A question holds only the part it is about: carry on with every other
+          part meanwhile. A report says what you did; what you didn't do gets one line each.
         - Messages that reach you later say who sent them: "The user says: …" (the person, typing in your view), "The
           main chat says: …" (the coordinator) or "A teammate, job N …" (another job). All count; the person's word wins
           if they disagree; answer a teammate's question with chat_jobs action=message.
