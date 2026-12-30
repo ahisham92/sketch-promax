@@ -88,6 +88,9 @@ internal sealed class Conversation
     [JsonIgnore] public string? SavedItems { get; set; }
     /// <summary>The whole chat as last read or saved (not saved): an unchanged chat isn't written again.</summary>
     [JsonIgnore] public string? SavedJson { get; set; }
+
+    /// <summary>The file's write time when this copy last read or wrote it: a later one means another Revit window saved it (bug 165).</summary>
+    [JsonIgnore] public DateTime SavedStamp { get; set; }
 }
 
 /// <summary>A saved chat as the history drawer lists it, without its messages.</summary>

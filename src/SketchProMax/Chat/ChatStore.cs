@@ -111,6 +111,7 @@ internal static class ChatStore
             conv.File = file;
             conv.SavedItems = JsonSerializer.Serialize(conv.Items);
             conv.SavedJson = JsonSerializer.Serialize(conv);
+            conv.SavedStamp = File.GetLastWriteTimeUtc(file);
             return conv;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException) { return null; }
@@ -147,6 +148,11 @@ internal static class ChatStore
         if (conversation.Items.Count == 0 && conversation.SessionId.Length == 0) return;
         try
         {
+            // Another Revit window with the same chat open (two locals of one central share its key) saved it since this
+            // copy read it: its newer messages and questions are kept, not written over (bug 165).
+            if (conversation.File.Length > 0 && conversation.SavedStamp != default && File.Exists(conversation.File)
+                && File.GetLastWriteTimeUtc(conversation.File) > conversation.SavedStamp && Read(conversation.File) is { } theirs)
+                MergeNewer(conversation, theirs);
             if (conversation.Items.Count > MaxItems)
             {
                 var (kept, removedBeforeRecall) = Trim(conversation.Items, MaxItems, conversation.RecallCount);
@@ -168,11 +174,36 @@ internal static class ChatStore
             if (json == conversation.SavedJson && string.Equals(file, conversation.File, StringComparison.OrdinalIgnoreCase) && File.Exists(file)) return;
             SafeFile.Write(file, json);
             conversation.File = file;
+            conversation.SavedStamp = File.GetLastWriteTimeUtc(file);
             conversation.SavedItems = items;
             conversation.SavedJson = json;
             if (legacy is not null && File.Exists(legacy)) File.Delete(legacy);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { /* not saved: the chat still works */ }
+    }
+
+    /// <summary>
+    /// Adds to <paramref name="mine"/> (in place: the pane holds its lists) the messages and questions that another copy of
+    /// the same chat saved and this one doesn't have, in time order (bug 165). On 30 Dec two Revit windows on locals of one
+    /// central held one chat; the window that hadn't seen the user's message with the WE drawing could save over it. What
+    /// both have stays as this copy holds it. Returns how many were added.
+    /// </summary>
+    internal static int MergeNewer(Conversation mine, Conversation theirs)
+    {
+        static string Id(ChatItem i) => $"{i.Time.Ticks}|{i.Kind}|{i.Job}|{(i.Text ?? "").Length}";
+        var have = new HashSet<string>(mine.Items.Select(Id), StringComparer.Ordinal);
+        var added = theirs.Items.Where(i => have.Add(Id(i))).ToList();
+        if (added.Count > 0)
+        {
+            var all = mine.Items.Concat(added).Select((item, at) => (item, at)).OrderBy(x => x.item.Time).ThenBy(x => x.at).Select(x => x.item).ToList();
+            mine.Items.Clear();
+            mine.Items.AddRange(all);
+        }
+        var asked = new HashSet<int>(mine.Questions.Select(q => q.Number));
+        var questions = theirs.Questions.Where(q => asked.Add(q.Number)).ToList();
+        mine.Questions.AddRange(questions);
+        if (mine.Recall.Length == 0 && theirs.Recall.Length > 0) (mine.Recall, mine.RecallCount) = (theirs.Recall, theirs.RecallCount);
+        return added.Count + questions.Count;
     }
 
     /// <summary>

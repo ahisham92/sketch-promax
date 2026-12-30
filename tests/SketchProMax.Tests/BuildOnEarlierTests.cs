@@ -114,6 +114,24 @@ internal static class BuildOnEarlierTests
             briefCs.Contains("PromptBriefs.AutoRunAt(item.Time, brief, DateTime.UtcNow)") && briefCs.Contains("Pill(\"Hold\"")
             && briefCs.Contains("if (_turn is not null || _setup != Setup.Ready || _stopped) return;") && briefCs.Contains("Choose(item, brief, BriefChoice.RunBrief, null, Render);")
             && cli.Contains("A question to the user holds only the part it is") && cli.Contains("follow the format instead of asking"), "");
+
+        // Bug 165: two Revit windows (locals of one central) held one chat; the one that hadn't seen the newer messages could save over them.
+        var a = new Conversation { Id = "c2", Key = mine };
+        a.Items.Add(new ChatItem { Kind = "user", Text = "first", Time = t0 });
+        a.Items.Add(new ChatItem { Kind = "assistant", Text = "answer here", Time = t0.AddMinutes(1) });
+        var b = new Conversation { Id = "c2", Key = mine };
+        b.Items.Add(new ChatItem { Kind = "user", Text = "first", Time = t0 });
+        b.Items.Add(new ChatItem { Kind = "user", Text = "This is the WE CAD", Files = ["C:\\x\\we.dwg"], Time = t0.AddSeconds(30) });
+        b.Questions.Add(new UserAsk { Number = 1, Text = "Which file?" });
+        var merged = ChatStore.MergeNewer(a, b);
+        check("two windows (bug 165): saving one window's copy of a chat keeps the messages and questions the other window saved, in time order, once each",
+            merged == 2 && a.Items.Count == 3 && a.Items[1].Text == "This is the WE CAD" && a.Items[2].Text == "answer here" && a.Questions.Count == 1
+            && ChatStore.MergeNewer(a, b) == 0 && a.Items.Count == 3, string.Join(" | ", a.Items.Select(x => x.Text)));
+        var store = Read("src/SketchProMax/Chat/ChatStore.cs");
+        check("two windows (bug 165): a chat file another window saved since this copy read it is merged before it is written, and before old messages are trimmed",
+            store.Contains("File.GetLastWriteTimeUtc(conversation.File) > conversation.SavedStamp && Read(conversation.File) is { } theirs")
+            && store.IndexOf("MergeNewer(conversation, theirs);", StringComparison.Ordinal) < store.IndexOf("if (conversation.Items.Count > MaxItems)", StringComparison.Ordinal)
+            && store.Contains("conversation.SavedStamp = File.GetLastWriteTimeUtc(file);") && store.Contains("conv.SavedStamp = File.GetLastWriteTimeUtc(file);"), "");
     }
 
     private static string Root()
