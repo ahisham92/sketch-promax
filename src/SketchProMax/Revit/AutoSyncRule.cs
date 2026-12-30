@@ -8,6 +8,9 @@ namespace SketchProMax.Revit;
 /// the count again. A step bigger than what is left is split across syncs at an item boundary (ItemBatch); one code call
 /// can't be split, so Claude is asked to keep each under what is left. The user can turn the rule off in Settings, or say
 /// in the chat to skip it for a task (<see cref="Skip"/>: until their next message to the main chat, at most two hours).
+/// Syncs are spaced at least <see cref="DefaultGap"/> apart (bug 161: on 2026-12-30 big Apapa steps of 500-5,500 changes
+/// made it sync 9 times in 27 minutes, each one freezing that Revit for 10-29 s and slowing every other window on the same
+/// server); only a very big backlog (<see cref="HardCap"/> changes) syncs sooner.
 /// No Revit and no WPF here (the unit tests compile this file on its own); thread-safe. Revit's side is AutoSync.cs.
 /// </summary>
 internal sealed class AutoSyncRule
@@ -17,6 +20,12 @@ internal sealed class AutoSyncRule
 
     /// <summary>The longest a skip lasts when no new message ends it first.</summary>
     public static readonly TimeSpan SkipFor = TimeSpan.FromHours(2);
+
+    /// <summary>The shortest time between two syncs of one model (by anyone), unless <see cref="HardCap"/> is reached.</summary>
+    public static readonly TimeSpan DefaultGap = TimeSpan.FromMinutes(15);
+
+    /// <summary>Changes past which a sync is due even inside the gap, so a huge backlog never waits.</summary>
+    public const int HardCap = 10_000;
 
     /// <summary>Elements kept per model: past this the count still goes up, ids are no longer told apart.</summary>
     private const int IdCap = 200_000;
@@ -33,6 +42,8 @@ internal sealed class AutoSyncRule
     private readonly Dictionary<string, Model> _models = new(StringComparer.OrdinalIgnoreCase);
     private bool _on = true;
     private int _limit = DefaultLimit;
+    private TimeSpan _gap = DefaultGap;
+    private readonly Dictionary<string, DateTime> _lastSync = new(StringComparer.OrdinalIgnoreCase);
     private (int Task, DateTime Until, string Why)? _skip;
 
     /// <summary>The rule of this Revit session.</summary>
@@ -41,11 +52,14 @@ internal sealed class AutoSyncRule
     /// <summary>The number Settings stored, kept in range (0 or unreadable: the default).</summary>
     public static int Clamp(int limit) => limit <= 0 ? DefaultLimit : Math.Max(MinLimit, Math.Min(MaxLimit, limit));
 
-    /// <summary>Settings were read: on or off, and after how many changes.</summary>
-    public void Configure(bool on, int limit)
+    /// <summary>Settings were read: on or off, and after how many changes; <paramref name="gap"/> null = <see cref="DefaultGap"/>
+    /// (the field test passes zero so it can split a batch right after a sync).</summary>
+    public void Configure(bool on, int limit, TimeSpan? gap = null)
     {
-        lock (_gate) { _on = on; _limit = Clamp(limit); }
+        lock (_gate) { _on = on; _limit = Clamp(limit); _gap = gap is { } g && g >= TimeSpan.Zero ? g : DefaultGap; }
     }
+
+    public TimeSpan Gap { get { lock (_gate) return _gap; } }
 
     public bool On { get { lock (_gate) return _on; } }
     public int Limit { get { lock (_gate) return _limit; } }
@@ -66,10 +80,14 @@ internal sealed class AutoSyncRule
         }
     }
 
-    /// <summary>The model was synchronized (or closed): its count starts again.</summary>
-    public void Synced(string model)
+    /// <summary>The model was synchronized (or closed): its count starts again, and the next sync waits for the gap.</summary>
+    public void Synced(string model, DateTime? at = null)
     {
-        lock (_gate) _models.Remove(model);
+        lock (_gate)
+        {
+            _models.Remove(model);
+            _lastSync[model] = at ?? DateTime.Now;
+        }
     }
 
     /// <summary>Changes in <paramref name="model"/> since its last synchronize (that Sketch ProMax saw).</summary>
@@ -87,16 +105,26 @@ internal sealed class AutoSyncRule
     /// <summary>
     /// True when <paramref name="model"/> is due a sync before more work: the rule is on and not skipped for the task
     /// (<paramref name="task"/>: the main chat's task number now), the model is a local copy of a central model, and it has
-    /// reached the limit.
+    /// reached the limit, and its last sync is at least <see cref="Gap"/> ago (or the count reached <see cref="HardCap"/>).
     /// </summary>
     public bool Due(string model, int task, DateTime now)
     {
         lock (_gate)
         {
             if (!_on || SkippedLocked(task, now)) return false;
-            return _models.TryGetValue(model, out var m) && m.Shared && m.Count >= _limit;
+            if (!_models.TryGetValue(model, out var m) || !m.Shared || m.Count < _limit) return false;
+            return m.Count >= Math.Max(HardCap, _limit) || WaitLocked(model, now) <= TimeSpan.Zero;
         }
     }
+
+    /// <summary>How long until the gap since the model's last sync has passed (zero or less: it has).</summary>
+    public TimeSpan Wait(string model, DateTime now)
+    {
+        lock (_gate) return WaitLocked(model, now);
+    }
+
+    private TimeSpan WaitLocked(string model, DateTime now) =>
+        _lastSync.TryGetValue(model, out var last) ? last + _gap - now : TimeSpan.Zero;
 
     /// <summary>The user said to skip the rule for the task (<paramref name="task"/>: the main chat's task number now).</summary>
     public void Skip(int task, DateTime now, string why)
@@ -129,20 +157,26 @@ internal sealed class AutoSyncRule
     {
         bool on, skipped, shared;
         int limit, count;
+        TimeSpan gap, wait;
         lock (_gate)
         {
             on = _on;
             limit = _limit;
+            gap = _gap;
+            wait = model is null ? TimeSpan.Zero : WaitLocked(model, now);
             skipped = SkippedLocked(task, now);
             var m = model is null ? null : _models.TryGetValue(model, out var x) ? x : null;
             shared = m?.Shared ?? false;
             count = m?.Count ?? 0;
         }
         if (!on) return "Auto sync is off (Settings > Chat): Sketch ProMax doesn't synchronize by itself.";
-        var rule = $"Auto sync is on: after every {limit} changes Sketch ProMax pauses every job, synchronizes with central, and carries on.";
+        var rule = $"Auto sync is on: after every {limit} changes Sketch ProMax pauses every job, synchronizes with central, and carries on" +
+                   (gap > TimeSpan.Zero ? $", at most once every {gap.TotalMinutes:0} minutes (sooner only past {HardCap:N0} changes)." : ".");
         if (skipped) return rule + " The user asked to skip it for this task: no pause, no sync and no split until their next message.";
         if (model is null) return rule;
         if (!shared) return rule + $" \"{model}\" isn't a local copy of a central model, so it is never synchronized.";
-        return rule + $" \"{model}\": {count} changes since the last sync, {Math.Max(0, limit - count)} left before the next one.";
+        var left = $" \"{model}\": {count} changes since the last sync, {Math.Max(0, limit - count)} left before the next one";
+        return rule + left + (count >= limit && wait > TimeSpan.Zero && count < Math.Max(HardCap, limit)
+            ? $"; it waits {Math.Ceiling(wait.TotalMinutes):0} more minute(s) since the last sync." : ".");
     }
 }
