@@ -449,9 +449,10 @@ internal sealed class JobBoard
     /// </summary>
     public static (List<ChatJob> Jobs, int Open) ForSwitcher(IEnumerable<ChatJob> jobs, bool all, int? shown)
     {
-        var open = jobs.Where(j => j.Open).OrderBy(j => j.Number).ToList();
+        // A job the user took over is listed with the open ones: it is theirs until they hand it back.
+        var open = jobs.Where(j => j.Open || TakenOver(j)).OrderBy(j => j.Number).ToList();
         var count = open.Count;
-        var finished = jobs.Where(j => !j.Open && (all || j.Number == shown)).OrderByDescending(j => j.Number);
+        var finished = jobs.Where(j => !j.Open && !TakenOver(j) && (all || j.Number == shown)).OrderByDescending(j => j.Number);
         return (open.Concat(finished).ToList(), count);
     }
 
@@ -509,6 +510,19 @@ internal sealed class JobBoard
             files ??= [];
             if (job is null || text.Length == 0 && files.Count == 0) return Delivery.NotFound;
             var said = text.Length > 0 ? text : "(see the attached files)";
+            // Taken over by the user: nothing sends it on (the coordinator, a teammate, a carry-on after an update or a
+            // restart, nor the user's own notes); the messages wait for it and go with Hand back.
+            if (TakenOver(job))
+            {
+                job.Inbox.Add((fromUser ? UserSays : MainSays) + said);
+                job.InboxFiles.AddRange(files);
+                AddItem(job, new ChatItem
+                {
+                    Kind = "user", Text = text, State = fromUser ? "" : FromCoordinator,
+                    Files = files.ToList(), Name = string.Join(", ", files.Select(f => f.Split('\\', '/').Last())),
+                }, now);
+                return Delivery.Queued;
+            }
             // The user writing to a job at work: it reaches the job with its next step, which fixes the work now or
             // does it after, as it fits (the user can change that on the line).
             if (fromUser && job.Active && files.Count == 0)
@@ -565,6 +579,8 @@ internal sealed class JobBoard
     }
 
     public const string PausedNote = "Paused. It carries on from here when you press Continue.";
+    public const string TakenOverNote = "You've taken over this job. Do this part yourself in Revit, then press Hand back: it reads what you changed and carries on from there. The other jobs keep working.";
+    public const string HandedBackNote = "Handed back: it reads what you changed first, then carries on from there.";
     public const string PausedForUpdateNote = "Paused while Sketch ProMax updates. It carries on from here by itself once the update is in.";
 
     private void SetPaused(ChatJob job, string why, DateTime now)
@@ -576,7 +592,7 @@ internal sealed class JobBoard
         job.Now = "";
         job.Ahead = 0;
         job.Activity = "";
-        AddItem(job, new ChatItem { Kind = "note", Text = why == JobPause.ForUpdate ? PausedForUpdateNote : PausedNote }, now);
+        AddItem(job, new ChatItem { Kind = "note", Text = why switch { JobPause.ForUpdate => PausedForUpdateNote, JobPause.ForTakeover => TakenOverNote, _ => PausedNote } }, now);
     }
 
     /// <summary>
@@ -588,8 +604,58 @@ internal sealed class JobBoard
     public List<ChatJob> PausedJobs(bool forUpdateOnly = false)
     {
         lock (Gate)
-            return _jobs.Where(j => j.Paused && j.State == Stopped && (!forUpdateOnly || j.PausedBy != JobPause.ForUser))
+            return _jobs.Where(j => j.Paused && j.State == Stopped && j.PausedBy != JobPause.ForTakeover && (!forUpdateOnly || j.PausedBy != JobPause.ForUser))
                 .OrderBy(j => j.Number).ToList();
+    }
+
+    /// <summary>True while the user has the job taken over (Take over): it waits, stopped, for Hand back.</summary>
+    public static bool TakenOver(ChatJob job) => job.Paused && job.State == Stopped && job.PausedBy == JobPause.ForTakeover;
+
+    /// <summary>
+    /// Take over can be offered: an ordinary job (not a check of another job's work or of an autopilot's goal) that is
+    /// working, waiting its turn or waiting to start.
+    /// </summary>
+    public static bool CanTakeOver(ChatJob job) => (job.Active || job.State == Queued) && job.ReviewOf == 0 && job.GoalCheck == 0 && !job.ReadOnly;
+
+    /// <summary>
+    /// Take over: a job waiting to start is set aside at once (true); a running one is set aside by <see cref="Pause"/>
+    /// (with <see cref="JobPause.ForTakeover"/>) once its process ends, which the pane does as soon as it has nothing in
+    /// Revit (false here). Null when it can't be taken over.
+    /// </summary>
+    public bool? TakeOver(int number, DateTime now)
+    {
+        lock (Gate)
+        {
+            var job = _jobs.FirstOrDefault(j => j.Number == number);
+            if (job is null || !CanTakeOver(job)) return null;
+            if (job.Active) return false;
+            SetPaused(job, JobPause.ForTakeover, now);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Hand back: the job opens again (it waits to start like a new job, keeping its session) with
+    /// <paramref name="text"/> first (what the user changed meanwhile, HandEdits.HandBackMessage), then any messages that
+    /// waited for it. False when it wasn't taken over.
+    /// </summary>
+    public bool HandBack(int number, string text, DateTime now)
+    {
+        lock (Gate)
+        {
+            var job = _jobs.FirstOrDefault(j => j.Number == number);
+            if (job is null || !TakenOver(job)) return false;
+            job.Inbox.Insert(0, text.Trim());
+            AddItem(job, new ChatItem { Kind = "note", Text = HandedBackNote }, now);
+            Reopen(job);
+            return true;
+        }
+    }
+
+    /// <summary>The jobs the user has taken over now, in job order.</summary>
+    public List<ChatJob> TakenOverJobs()
+    {
+        lock (Gate) return _jobs.Where(TakenOver).OrderBy(j => j.Number).ToList();
     }
 
     /// <summary>How long after its pause a job paused for an update still carries on by itself when its chat is opened.</summary>
@@ -1014,12 +1080,13 @@ internal sealed class JobBoard
 
     private static string Bare(ChatJob job) => job.State switch
     {
+        Running or Waiting when JobPause.IsHeld(job.Key) => "Handing over to you…",
         Queued => "Waiting to start",
         Waiting => job.Ahead > 1 ? $"Waiting to apply ({job.Ahead - 1} ahead)" : "Waiting to apply",
         Running => ActivityOf(job) switch { Reading => "Reading the model", Applying => "Applying changes", Syncing => "Synchronizing with central", Blocked => "Waiting for Revit to be free", _ => "Thinking" },
         Done => "Done",
         Failed => "Ended with a problem",
-        Stopped => job.OverBudget ? "Paused at its budget" : job.Paused ? "Paused" : "Stopped",
+        Stopped => job.OverBudget ? "Paused at its budget" : TakenOver(job) ? "Taken over by you" : job.Paused ? "Paused" : "Stopped",
         _ => job.State,
     };
 
@@ -1045,6 +1112,9 @@ internal sealed class JobBoard
                 sb.Append($"- Job {j.Number}{WorkerOf(j)} \"{j.Title}\": {StateLabel(j).ToLowerInvariant()}");
                 if (j.RevitModel.Length > 0) sb.Append($" (on {j.RevitModel})");
                 if (j.Active && j.Now.Length > 0) sb.Append($". Now: {OneLine(j.Now, 120)}");
+                if (TakenOver(j) || j.Active && JobPause.IsHeld(j.Key))
+                    sb.Append(". The user took it over and is doing this part by hand in Revit: don't redo its work, start another job for it or message it; " +
+                              "it carries on by itself, from what they changed, when they press Hand back");
                 if (j.Inbox.Count > 0) sb.Append($". {j.Inbox.Count} message(s) waiting for it");
                 sb.Append($". Task: {OneLine(j.Task, 200)}");
                 if (j.Summary.Length > 0) sb.Append($". Reported: {OneLine(j.Summary, 300)}");

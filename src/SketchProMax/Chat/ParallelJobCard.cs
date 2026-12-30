@@ -19,12 +19,21 @@ internal sealed class ParallelJobCard : ContentControl
     private readonly TextBlock _clock = ChatUi.Small("");
     private readonly TextBlock _line = Brand.Text("", Brand.K.Text, ChatUi.SmallSize);
     private readonly TextBlock _runsOn = ChatUi.Small("");
-    private readonly Button _open, _stop;
+    private readonly Button _open, _stop, _take, _back;
 
     public int Number { get; }
 
     /// <summary>Stop was pressed.</summary>
     public event Action<int>? StopPressed;
+
+    /// <summary>Take over was pressed: the job stops after its current step and the user does that part in Revit.</summary>
+    public event Action<int>? TakeOverPressed;
+
+    /// <summary>Hand back was pressed: the job reads what the user changed and carries on.</summary>
+    public event Action<int>? HandBackPressed;
+
+    /// <summary>The words on the take-over and hand-back buttons (for the field test and the help).</summary>
+    public const string TakeOverText = "Take over", HandBackText = "Hand back";
 
     /// <summary>Open job was pressed: the pane shows the job's own chat.</summary>
     public event Action<int>? Opened;
@@ -40,6 +49,12 @@ internal sealed class ParallelJobCard : ContentControl
 
         _open = JobCardView.Pill(OpenText, "SpmChatPill", $"Shows job {number}'s own chat: everything it was asked and did. Messages you send there go to this job; Back to coordinator returns.");
         _stop = JobCardView.Pill("Stop", "SpmChatDanger", "Stops this job. A change it already started in Revit finishes on its own; send it a message later to carry on.");
+        _take = JobCardView.Pill(TakeOverText, "SpmChatPill", "Pauses only this job, after its current step in Revit, so you can do this part yourself; the other jobs keep working. Press Hand back when you're done: it reads what you changed and carries on from there, without undoing it.");
+        _back = JobCardView.Pill(HandBackText, "SpmChatPrimary", "Gives the job back: it first reads what you changed by hand in Revit, keeps it, and carries on with what is left.");
+        AutomationProperties.SetName(_take, $"Take over job {number}");
+        AutomationProperties.SetName(_back, $"Hand back job {number}");
+        _take.Click += (_, _) => TakeOverPressed?.Invoke(Number);
+        _back.Click += (_, _) => HandBackPressed?.Invoke(Number);
         AutomationProperties.SetName(_open, $"Open job {number}");
         AutomationProperties.SetName(_stop, $"Stop job {number}");
         _open.Click += (_, _) => Opened?.Invoke(Number);
@@ -69,7 +84,9 @@ internal sealed class ParallelJobCard : ContentControl
         panel.Children.Add(_line);
 
         var buttons = new WrapPanel { Margin = new Thickness(0, ChatUi.S1, 0, 0) };
+        buttons.Children.Add(_back);
         buttons.Children.Add(_open);
+        buttons.Children.Add(_take);
         buttons.Children.Add(_stop);
         panel.Children.Add(buttons);
 
@@ -115,9 +132,11 @@ internal sealed class ParallelJobCard : ContentControl
 
         var line = job.State switch
         {
+            JobBoard.Running or JobBoard.Waiting when JobPause.IsHeld(job.Key) => HandingOverLine,
             JobBoard.Queued => $"Starts when a place is free (up to {JobBoard.ClampLimit(limit)} jobs run at once).",
             JobBoard.Waiting => "Its change waits for Revit to finish another job's change." + (job.Now.Length > 0 ? " Next: " + job.Now : ""),
             JobBoard.Running => job.Now.Length > 0 ? "Now: " + job.Now : "Working…",
+            JobBoard.Stopped when JobBoard.TakenOver(job) => TakenOverLine,
             JobBoard.Stopped => "Stopped. Open the job and send it a message to carry on.",
             _ => Cut(job.Summary.Trim(), 600),
         };
@@ -129,8 +148,21 @@ internal sealed class ParallelJobCard : ContentControl
 
         var stoppable = job.Active || job.State == JobBoard.Queued;
         _stop.Visibility = stoppable ? Visibility.Visible : Visibility.Collapsed;
+        var held = JobPause.IsHeld(job.Key);
+        _take.Visibility = JobBoard.CanTakeOver(job) && !held ? Visibility.Visible : Visibility.Collapsed;
+        _back.Visibility = JobBoard.TakenOver(job) || held ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(this, $"Job {job.Number}: {job.Title}, {state}" + (_runsOn.Text.Length > 0 ? ", " + _runsOn.Text : ""));
     }
+
+    /// <summary>The card's line while the user has the job.</summary>
+    public const string TakenOverLine = "Yours now: do this part in Revit, then press Hand back. It reads what you changed and carries on from there; the other jobs keep working.";
+
+    /// <summary>The card's line while the job finishes its current step before it is the user's.</summary>
+    public const string HandingOverLine = "Finishing its current step in Revit, then it's yours. Hand back gives it back at once.";
+
+    /// <summary>Whether Take over and Hand back show (for the field test).</summary>
+    internal bool TakeOverShown => _take.Visibility == Visibility.Visible;
+    internal bool HandBackShown => _back.Visibility == Visibility.Visible;
 
     private static string Cut(string text, int max) => text.Length <= max ? text : text.Substring(0, max - 1).TrimEnd() + "…";
 

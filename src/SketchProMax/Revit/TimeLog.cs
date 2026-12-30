@@ -311,6 +311,8 @@ internal static class TimeLog
         System.Threading.Interlocked.Increment(ref _changes);
         // The chat's "Undo all" needs to know every change (this handler is the one DocumentChanged subscription).
         JobUndo.Changed(e);
+        // A job the user took over (Take over): what they change by hand is kept for when they hand it back.
+        if (Chat.HandEdits.Watching) HandEdit(e);
         try
         {
             var doc = e.GetDocument();
@@ -329,6 +331,32 @@ internal static class TimeLog
             Active(doc);
         }
         catch (Exception) { }
+    }
+
+    /// <summary>Feeds Chat.HandEdits: the changes, their categories (the first few thousand) and Revit's command names.</summary>
+    private static void HandEdit(DocumentChangedEventArgs e)
+    {
+        try
+        {
+            if (SelfTest.IsRunning || Chat.HandEdits.InTool) return;
+            var doc = e.GetDocument();
+            if (doc.IsFamilyDocument || doc.IsLinked) return;
+            var info = doc.ProjectInformation?.Id;
+            var looked = 0;
+            List<long> Ids(ICollection<ElementId> ids) => ids.Where(id => id != info && (looked++ > 2000 || doc.GetElement(id) is not DataStorage)).Select(id => id.Value).ToList();
+            var added = Ids(e.GetAddedElementIds());
+            var changed = Ids(e.GetModifiedElementIds());
+            var deleted = e.GetDeletedElementIds().Select(id => id.Value).ToList();
+            var named = 0;
+            string Category(long id)
+            {
+                if (named++ > 2000) return "";
+                try { return doc.GetElement(new ElementId(id))?.Category?.Name ?? ""; }
+                catch (Exception) { return ""; }
+            }
+            Chat.HandEdits.Record(doc.Title, added, changed, deleted, e.GetTransactionNames(), Category);
+        }
+        catch (Exception) { /* best effort: the job reads the model back on Hand back anyway */ }
     }
 
     private static void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)

@@ -211,7 +211,7 @@ internal sealed partial class ChatPane
     private readonly Border _jobBar = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _jobBarTitle = new() { FontSize = ChatUi.SmallSize, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _jobBarState = new() { FontSize = ChatUi.SmallSize, TextWrapping = TextWrapping.Wrap };
-    private Button? _jobBack, _jobStop;
+    private Button? _jobBack, _jobStop, _jobTake;
 
     /// <summary>True while any of the chat's jobs runs or waits to start.</summary>
     private bool JobsOpen => _board is { } board && (board.OpenCount > 0 || _runs.Count > 0);
@@ -618,11 +618,13 @@ internal sealed partial class ChatPane
         else summary = (message.Length > 0 ? message : "It reported an error.") + " Send it a message to try again.";
         // It stopped because Pause all refused its call (bug 111): set aside as paused, not finished, so Continue sends
         // it on. Continue already pressed meanwhile: it carries on now.
-        if (!end.IsError && JobPause.TookRefusal(run.Job.Key) && board.Pause(run.Job.Number, now))
+        // Taken over by the user (Take over): whatever made its turn end, it waits for Hand back.
+        var held = JobPause.IsHeld(run.Job.Key);
+        if (!end.IsError && (JobPause.TookRefusal(run.Job.Key) | held) && board.Pause(run.Job.Number, now, held ? JobPause.ForTakeover : null))
         {
-            Tools.ActivityLog.Note("job_paused_at_stop", $"job {run.Job.Number}");
+            Tools.ActivityLog.Note("job_paused_at_stop", $"job {run.Job.Number}" + (held ? " (taken over)" : ""));
             EndRun(run, kill: false, park: true);
-            if (!JobPause.On)
+            if (!JobPause.On && !held)
             {
                 board.Message(run.Job.Number, JobPause.CarryOn, now);
                 JobsChanged();
@@ -643,6 +645,7 @@ internal sealed partial class ChatPane
             return;
         }
         if (end.IsError) board.AddItem(run.Job, new ChatItem { Kind = "error", Text = summary }, now);
+        if (end.IsError && held) TakeoverEnded(run.Job);
         if (end.IsError && Autopilot.LostAccess(message)) AutopilotLostAccess(message);
         EndRun(run, kill: false, park: !end.IsError);
         Report(run.Job);
@@ -658,6 +661,14 @@ internal sealed partial class ChatPane
         }
         EndRun(run, kill: false);
         if (run.Job.State == JobBoard.Stopped) return;
+        // Taken over by the user: its process ending is what Take over waits for.
+        if (JobPause.IsHeld(run.Job.Key) && board.Pause(run.Job.Number, DateTime.UtcNow, JobPause.ForTakeover))
+        {
+            JobPause.TookRefusal(run.Job.Key);
+            RefreshJobView();
+            SaveSoon();
+            return;
+        }
         if (!run.Engine.Initialized && run.Engine.Effort.Length > 0 && ChatAuto.IsEffortRefusal(tail))
         {
             // An older Claude Code without --effort: the same run again without it.
@@ -963,6 +974,8 @@ internal sealed partial class ChatPane
         int.TryParse(item.Name, out var number);
         var card = new ParallelJobCard(number);
         card.StopPressed += StopJob;
+        card.TakeOverPressed += TakeOverJob;
+        card.HandBackPressed += HandBackJob;
         card.Opened += OpenJobView;
         _jobCards[number] = card;
         if (_board?.Snapshot().FirstOrDefault(j => j.Number == number) is { } job) card.Render(job, DateTime.UtcNow, ChatJobs.Limit);
@@ -1017,6 +1030,7 @@ internal sealed partial class ChatPane
     private void StopJob(int number)
     {
         if (_board?.Stop(number, DateTime.UtcNow) is null) return;
+        if (_board.Find(number) is { } mine) TakeoverEnded(mine);
         if (_runs.Values.FirstOrDefault(r => r.Job.Number == number) is { } run) EndRun(run, kill: true);
         if (_board.Find(number) is { } stopped)
         {
@@ -1069,6 +1083,17 @@ internal sealed partial class ChatPane
         _jobStop.Click += (_, _) => { if (_viewJob is { } n) StopJob(n); };
         DockPanel.SetDock(_jobStop, Dock.Right);
         bar.Children.Add(_jobStop);
+        // Take over / Hand back (ChatPane.Takeover): the same as on the job's card.
+        _jobTake = new Button { Content = ParallelJobCard.TakeOverText, MinWidth = 64, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(ChatUi.S2, 0, 0, 0) };
+        _jobTake.SetResourceReference(StyleProperty, "SpmChatPill");
+        _jobTake.Click += (_, _) =>
+        {
+            if (_viewJob is not { } n || _board?.Find(n) is not { } shown) return;
+            if (JobBoard.TakenOver(shown) || JobPause.IsHeld(shown.Key)) HandBackJob(n);
+            else TakeOverJob(n);
+        };
+        DockPanel.SetDock(_jobTake, Dock.Right);
+        bar.Children.Add(_jobTake);
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         Brand.Fg(_jobBarTitle, Brand.K.Text);
         names.Children.Add(_jobBarTitle);
@@ -1353,9 +1378,11 @@ internal sealed partial class ChatPane
         var state = JobBoard.StateLabel(job);
         var line = job.State switch
         {
+            JobBoard.Running or JobBoard.Waiting when JobPause.IsHeld(job.Key) => state + ". " + ParallelJobCard.HandingOverLine,
             JobBoard.Running when job.Now.Length > 0 => state + ". Now: " + job.Now,
             JobBoard.Waiting => state + ": its change waits for Revit to finish another job's change.",
             JobBoard.Queued => state + $" (up to {ChatJobs.Limit} jobs run at once).",
+            JobBoard.Stopped when JobBoard.TakenOver(job) => state + ". " + ParallelJobCard.TakenOverLine + " Notes you type here go with it.",
             JobBoard.Stopped => state + ". Send it a message to carry on.",
             JobBoard.Done or JobBoard.Failed => state + ". Send it a message to carry on.",
             _ => state,
@@ -1368,6 +1395,19 @@ internal sealed partial class ChatPane
         {
             _jobStop.Visibility = job.Active || job.State == JobBoard.Queued ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(_jobStop, $"Stop job {job.Number}");
+        }
+        if (_jobTake is not null)
+        {
+            var mine = JobBoard.TakenOver(job) || JobPause.IsHeld(job.Key);
+            _jobTake.Visibility = mine || JobBoard.CanTakeOver(job) ? Visibility.Visible : Visibility.Collapsed;
+            _jobTake.Content = mine ? ParallelJobCard.HandBackText : ParallelJobCard.TakeOverText;
+            _jobTake.SetResourceReference(StyleProperty, mine ? "SpmChatPrimary" : "SpmChatPill");
+            var tip = mine
+                ? "Gives the job back: it first reads what you changed by hand in Revit, keeps it, and carries on with what is left."
+                : "Pauses only this job, after its current step in Revit, so you can do this part yourself; the other jobs keep working.";
+            _jobTake.ToolTip = tip;
+            AutomationProperties.SetName(_jobTake, (mine ? "Hand back job " : "Take over job ") + job.Number);
+            AutomationProperties.SetHelpText(_jobTake, tip);
         }
     }
 

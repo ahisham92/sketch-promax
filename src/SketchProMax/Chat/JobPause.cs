@@ -16,6 +16,17 @@ internal static class JobPause
     /// <summary>Why the jobs are paused: the user pressed Pause all, or a newer version goes in.</summary>
     public const string ForUser = "user", ForUpdate = "update";
 
+    /// <summary>
+    /// Why one job is paused when the user took it over (Take over on its card): they do that part by hand in Revit and
+    /// press Hand back. Only that job stops; the others keep working, and Pause all's Continue leaves it alone.
+    /// </summary>
+    public const string ForTakeover = "takeover";
+
+    /// <summary>What a taken-over job's call gets: nothing ran.</summary>
+    public const string TakenOver =
+        "The user took this job over to do it by hand in Revit, so nothing was run. Stop here: end your turn now with one short line " +
+        "saying where you are and what you were about to do next. You will get a message when they hand it back.";
+
     /// <summary>How long jobs paused for an update wait for it before they carry on without it.</summary>
     public static readonly TimeSpan UpdateGiveUp = TimeSpan.FromMinutes(10);
 
@@ -32,6 +43,7 @@ internal static class JobPause
     private static readonly object Gate = new();
     private static readonly Dictionary<string, int> InCall = new(StringComparer.Ordinal);
     private static readonly HashSet<string> WasRefused = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> Held = new(StringComparer.Ordinal);
     private static string _why = "";
     private static DateTime _since;
 
@@ -95,6 +107,11 @@ internal static class JobPause
     {
         lock (Gate)
         {
+            if (Held.Contains(jobKey))
+            {
+                WasRefused.Add(jobKey);
+                return TakenOver;
+            }
             if (_why.Length > 0)
             {
                 WasRefused.Add(jobKey);
@@ -124,6 +141,38 @@ internal static class JobPause
     public static bool TookRefusal(string jobKey)
     {
         lock (Gate) return WasRefused.Remove(jobKey);
+    }
+
+    /// <summary>Take over: the job's next call is refused (<see cref="TakenOver"/>) until <see cref="Release"/>; the others run on.</summary>
+    public static void Hold(string jobKey)
+    {
+        lock (Gate) Held.Add(jobKey);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Hand back: the job's calls run again. True when it was held.</summary>
+    public static bool Release(string jobKey)
+    {
+        bool was;
+        lock (Gate)
+        {
+            was = Held.Remove(jobKey);
+            WasRefused.Remove(jobKey);
+        }
+        if (was) Changed?.Invoke();
+        return was;
+    }
+
+    /// <summary>True while the user has taken the job over.</summary>
+    public static bool IsHeld(string jobKey)
+    {
+        lock (Gate) return Held.Contains(jobKey);
+    }
+
+    /// <summary>The jobs taken over now (their keys).</summary>
+    public static List<string> HeldKeys()
+    {
+        lock (Gate) return Held.ToList();
     }
 
     /// <summary>True while the job has a call the bridge is working on.</summary>
@@ -175,6 +224,7 @@ internal static class JobPause
             _since = default;
             InCall.Clear();
             WasRefused.Clear();
+            Held.Clear();
         }
     }
 }
