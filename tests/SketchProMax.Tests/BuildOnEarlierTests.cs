@@ -106,7 +106,7 @@ internal static class BuildOnEarlierTests
         var withQ = new PromptBrief { Request = "r", Prompt = "Do it {q1}", Questions = [new() { Id = "q1", Text = "Which?", Options = ["a", "b"], Recommended = 1 }] };
         check("plan card (bug 162): a brief runs by itself after a minute (two with questions, with the picked answers); an old card reopened never does",
             PromptBriefs.AutoRunAt(t0, plain, t0) == t0.AddSeconds(60) && PromptBriefs.AutoRunAt(t0, withQ, t0) == t0.AddSeconds(120)
-            && PromptBriefs.AutoRunAt(t0, plain, t0.AddMinutes(30)) is null && PromptBriefs.AutoRunAt(t0, new PromptBrief(), t0) is null
+            && PromptBriefs.AutoRunAt(t0, plain, t0.AddMinutes(30)) == t0.AddSeconds(60) && PromptBriefs.AutoRunAt(t0, plain, t0.AddHours(13)) is null && PromptBriefs.AutoRunAt(t0, new PromptBrief(), t0) is null
             && PromptBriefs.CountdownLine(t0.AddSeconds(60), t0.AddSeconds(15), plain) == "Runs by itself in 45 s. Hold or Edit to keep it waiting."
             && PromptBriefs.CountdownLine(t0.AddSeconds(120), t0, withQ).Contains("with the picked answers") && PromptBriefs.CountdownLine(t0, t0.AddSeconds(5), plain) == "Running it now…", "");
         var briefCs = Read("src/SketchProMax/Chat/ChatPane.Brief.cs");
