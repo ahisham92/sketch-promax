@@ -526,6 +526,7 @@ public sealed class BridgeServer
                 Approvals.Call = new Approvals.CallState(decision, chat, askHere);
                 if (askHere && !Approvals.Ask(tool, args, decision, chat)) return Ended(ToolResult.Error("The user rejected this change in Revit. Ask them how to proceed."));
                 RunningCall.Begin(fromChat ? "the chat" : "Claude", tool.Name, app.ActiveUIDocument.Document.Title, args);
+                Revit.UnattendedDialogs.BeginCall(app.ActiveUIDocument.Document, Revit.UnattendedDialogs.Who(jobKey));
                 ToolResult result;
                 try
                 {
