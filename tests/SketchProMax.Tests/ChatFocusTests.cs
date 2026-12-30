@@ -140,7 +140,7 @@ internal static class ChatFocusTests
             code.Contains("WorkedCode.Note(code, description, Name") && code.Contains("WorkedCode.PointerFor(description, code)"), "");
         var jobsPane = Read("src/SketchProMax/Chat/ChatPane.Jobs.cs");
         check("jobs: a check that finds parts not done sends the job back by itself, and the check carries the user's words",
-            jobsPane.Contains("if (JobReview.SendBack(checkedJob))") && jobsPane.Contains("JobReview.FixMessage(checkedJob)") && jobsPane.Contains("StartReview(job.Number, now, AskedWords(job.Created), _conv.Recall)")
+            jobsPane.Contains("if (JobReview.SendBack(checkedJob))") && jobsPane.Contains("JobReview.FixMessage(checkedJob)") && jobsPane.Contains("StartReview(job.Number, now, AskedWords(job.Created), ChatRecall.Join(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)))")
             && chat.Contains("each part of your task as done or not"), "");
         var joins = Read("src/SketchProMax/Tools/JoinTools.cs");
         var batch = Read("src/SketchProMax/Tools/ItemBatch.cs");
@@ -184,7 +184,7 @@ internal static class ChatFocusTests
         check("notes (bug 125): notes, questions, jobs and auto sync skip the model switch, so a busy Revit never holds them",
             Read("src/SketchProMax/Bridge/RevitTargets.cs").Contains("name is not (\"wait_for_job\" or \"cancel_job\" or \"memory_note\" or \"chat_questions\" or \"chat_jobs\" or \"auto_sync\")"), "");
         check("job (bug 115): a new job session gets the chat's rules with its task (not a check, which gets them already)",
-            jobsPane111.Contains("if (job.ReviewOf == 0 && JobReview.RulesForJob(_conv.Recall) is { Length: > 0 } rules) message = message with { Text = message.Text + rules };"), "");
+            jobsPane111.Contains("if (job.ReviewOf == 0 && JobReview.RulesForJob(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)) is { Length: > 0 } rules) message = message with { Text = message.Text + rules };"), "");
         check("pause (bug 111): a job that ended its turn because the pause refused its call is paused, not done, and carries on if Continue came first",
             jobsPane111.Contains("JobPause.TookRefusal(run.Job.Key) && board.Pause(run.Job.Number, now)")
             && jobsPane111.IndexOf("JobPause.TookRefusal(run.Job.Key) && board.Pause") < jobsPane111.IndexOf("if (board.RunEnded(run.Job, !end.IsError, summary, now)")

@@ -38,17 +38,19 @@ internal sealed partial class ChatPane
         // The end of the conversation (before this message), so a follow-up is briefed in its context.
         var recent = _conv.Items.Take(_conv.Items.Count - 1).Where(i => i.Kind is "user" or "assistant" && i.Text.Length > 0)
             .Reverse().Take(6).Reverse().Select(i => (i.Kind, i.Text)).ToList();
-        var message = PromptBriefs.PlanMessage(text, attachments.Select(a => a.Name), recent, _conv.Recall, Revit.ChatModelWatch.Note(_conv.Key),
-            autopilot: Run is { Active: true });
-        _ = PlanAndShow(turn, _install, text, message, _model, _briefMode, attachments);
+        var names = attachments.Select(a => a.Name).ToList();
+        var (recall, note, autopilot, key, id) = (_conv.Recall, Revit.ChatModelWatch.Note(_conv.Key), Run is { Active: true }, _conv.Key, _conv.Id);
+        // What the model's earlier chats and done jobs settled (bug 156), read off Revit's thread with the planning run.
+        string Message() => PromptBriefs.PlanMessage(text, names, recent, recall, note, autopilot, ChatRecall.Earlier(key, id));
+        _ = PlanAndShow(turn, _install, text, Message, _model, _briefMode, attachments);
         return true;
     }
 
-    private async Task PlanAndShow(Turn turn, ClaudeCli.Install install, string text, string message, string model, BriefMode mode, List<Attachment> attachments)
+    private async Task PlanAndShow(Turn turn, ClaudeCli.Install install, string text, Func<string> message, string model, BriefMode mode, List<Attachment> attachments)
     {
         var conv = _conv;
         (PromptBrief? Brief, string Error) result;
-        try { result = await Task.Run(() => BriefRunner.Plan(install, text, message, model, turn.Cancel!.Token)); }
+        try { result = await Task.Run(() => BriefRunner.Plan(install, text, message(), model, turn.Cancel!.Token)); }
         catch (Exception ex) { result = (null, ex.Message); }
         if (_turn != turn) return; // stopped meanwhile
         turn.Cancel?.Dispose();

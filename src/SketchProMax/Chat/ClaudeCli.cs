@@ -227,9 +227,15 @@ internal static class ClaudeCli
     /// <summary>
     /// A parallel job's own Claude Code (Chat.JobBoard, ChatPane.Jobs): like the chat's engine, with the job's instructions,
     /// the connector told which job it serves (SKETCHPROMAX_JOB, so its changes take turns with the other jobs'), no
-    /// chat_jobs (a job doesn't start jobs), whole messages rather than streamed words, and its own session: a new id
+    /// chat_jobs only to list, ask and message its teammates (ChatJobsTool.Teamwork: a job doesn't start jobs), whole messages rather than streamed words, and its own session: a new id
     /// (<paramref name="newSession"/>) or the one it resumes, never the main chat's.
     /// </summary>
+    /// <summary>
+    /// What a job may not use: only its old transcripts. chat_jobs stays: the connector lets a job only list, ask and message
+    /// its teammates (bug 154: jobs were told to ask a teammate but the tool was taken away, so each re-read the model).
+    /// </summary>
+    internal const string JobDenied = TranscriptRule;
+
     public static ProcessStartInfo JobStart(Install install, string jobKey, string? resume, string? newSession, string? model, string? effort = null)
     {
         Directory.CreateDirectory(WorkFolder);
@@ -249,7 +255,7 @@ internal static class ClaudeCli
             "--tools", BuiltInTools + "," + JobPlan.Tools,
             "--allowedTools", $"mcp__{ServerName},mcp__{ServerName}__*,Read,Glob,Grep," + JobPlan.Tools,
             "--permission-mode", "dontAsk",
-            "--disallowedTools", string.Join(",", TranscriptRule, $"mcp__{ServerName}__{SketchProMax.Tools.ChatJobsTool.ToolName}"),
+            "--disallowedTools", JobDenied,
         };
         if (!string.IsNullOrEmpty(resume)) { args.Add("--resume"); args.Add(resume!); }
         else { args.Add("--session-id"); args.Add(newSession ?? Guid.NewGuid().ToString()); }
@@ -636,6 +642,13 @@ internal static class ClaudeCli
           the model, redlines, tricky modelling logic, costing decisions); the kind picks its model and effort. Up to {ChatJobs.Limit} jobs run at once; more wait to start.
           Reads run in parallel; changes to the model take turns, one at a time. Answer quick questions and do small
           asks yourself, without a job (see "Small asks" above): a job takes minutes to start, read and be checked.
+        - Build on what was done before (bug 156). When the user asks for the same as earlier work ("as we did for 7 to
+          14", "like last time"), each job's task names the earlier jobs it builds on (from "Jobs already done on this
+          model", recall_chats for older ones) and says to replay their steps with only what differs changed, never to
+          study that work again from scratch; what earlier chats settled (which model holds the sheets, the rules) goes in
+          the task and is never asked again. A submission's or a berth's sheets job builds them to submission_format
+          (action=show, berth: the sheet set, tags, schedules, key plan) with match_drawing_format's look, and is done only
+          when submission_format (action=check) lists nothing.
         - You run light (a quick model, low effort, and the chat is shrunk often), so the long chat stays cheap: keep your
           own reading to what the parts share and your replies to a few lines. Anything that needs real thinking (a spec,
           BEP or redlines against the model, costing, tricky modelling logic, long documents) goes to a job of kind hard,
@@ -755,7 +768,8 @@ internal static class ClaudeCli
         try
         {
             var key = ChatPane.CurrentChatKey;
-            var block = ChatRecall.PromptBlock(ChatStore.ForModel(key), key, ChatPane.CurrentChatId);
+            // And the jobs done on this model (bug 156), so "the same as before" starts from them.
+            var block = ChatRecall.Earlier(key, ChatPane.CurrentChatId);
             return block.Length == 0 ? "" : "\n\n" + block;
         }
         catch (Exception) { return ""; }
