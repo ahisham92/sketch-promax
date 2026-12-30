@@ -797,7 +797,7 @@ public sealed partial class DrawingFormatTool : IRevitTool
         view is ViewSheet ? null : new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(p => p.ViewId == view.Id);
 
     private static FamilyInstance? TitleBlockOn(Document doc, ViewSheet sheet) =>
-        new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().FirstOrDefault();
+        SheetElements.Of(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().FirstOrDefault();
 
     /// <summary>The reference model: already open (by path or title), else opened in the background, detached when workshared.</summary>
     private static Document? OpenReference(UIApplication app, Document doc, string pathOrTitle, bool allWorksets, out bool opened, out string? why)

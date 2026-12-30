@@ -54,6 +54,8 @@ internal static class JobViews
                 text = JobViewsMath.Summary(changed, changes.Deleted.Count);
             }
             var seconds = (DateTime.UtcNow - before.At).TotalSeconds;
+            // A job step that held Revit 20 s or more, by tool: the next long hold is found in the log at once (bug 196).
+            if (seconds >= 20) ActivityLog.Note("job_step_slow", $"{tool.Name}: held Revit {seconds:0} s in one call");
             if (tool.ModifiesModel || closed > 0)
                 ActivityLog.Note("job_step_views", $"{tool.Name}: {seconds:0.0} s, {tabs} tabs open{(closed > 0 ? $", closed {closed} the step opened" : "")}" +
                                                    (changes is null ? "" : $", {changes.Changed.Count} changed"));

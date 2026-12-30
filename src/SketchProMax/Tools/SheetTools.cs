@@ -138,7 +138,7 @@ public sealed class PlaceViewsOnSheetTool : IRevitTool
             return ToolResult.Error("sheet_id is not a sheet.");
         if (sheet.IsPlaceholder) return ToolResult.Error("This is a placeholder sheet; placeholders cannot hold views.");
         if (!args.Has("drawing_area"))
-            TitleBlockArea.Prepare(doc, new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks)
+            TitleBlockArea.Prepare(doc, SheetElements.Of(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks)
                 .WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault()?.Symbol);
         using var t = RevitHelpers.StartTransaction(doc, $"Place views on {sheet.SheetNumber}");
         var area = args.Has("drawing_area") ? args.Array("drawing_area").Select(e => e.GetDouble()).ToList() : null;
@@ -804,7 +804,7 @@ internal static class SheetLayout
         var occupied = new List<Box>();
         foreach (var vpId in sheet.GetAllViewports())
             if (doc.GetElement(vpId) is Viewport vp) occupied.Add(ViewportBox(vp));
-        foreach (var si in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+        foreach (var si in SheetElements.Of(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
             if (!si.IsTitleblockRevisionSchedule && si.get_BoundingBox(sheet) is { } sb) occupied.Add(new Box(sb.Min.X, sb.Min.Y, sb.Max.X, sb.Max.Y));
 
         // Create everything at the area centre first, regenerate once, then read the real sizes and move.
@@ -908,7 +908,7 @@ internal static class SheetLayout
 
     private static Box SheetExtents(Document doc, ViewSheet sheet, out Element? titleBlock, List<string> warnings)
     {
-        titleBlock = new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks)
+        titleBlock = SheetElements.Of(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks)
             .WhereElementIsNotElementType().FirstOrDefault();
         if (titleBlock?.get_BoundingBox(sheet) is { } bb && bb.Max.X - bb.Min.X > 0.3 && bb.Max.Y - bb.Min.Y > 0.3)
             return new Box(bb.Min.X, bb.Min.Y, bb.Max.X, bb.Max.Y);

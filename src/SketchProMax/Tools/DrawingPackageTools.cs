@@ -666,7 +666,7 @@ internal sealed class PackageRun(UIApplication app, Document doc, DrawingPackage
             catch (Autodesk.Revit.Exceptions.ApplicationException) { } // no title shown
             list.Add(((doc.GetElement(vp.ViewId) as View)?.Name ?? vp.ViewId.Value.ToString(), r));
         }
-        foreach (var si in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+        foreach (var si in SheetElements.Of(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
             if (!si.IsTitleblockRevisionSchedule && si.get_BoundingBox(sheet) is { } b)
                 list.Add(((doc.GetElement(si.ScheduleId) as View)?.Name ?? si.ScheduleId.Value.ToString(), new LayoutMath.Rect(b.Min.X, b.Min.Y, b.Max.X, b.Max.Y)));
         return list;
@@ -675,7 +675,7 @@ internal sealed class PackageRun(UIApplication app, Document doc, DrawingPackage
     /// <summary>The sheet's paper: its title block's extents, else the sheet outline.</summary>
     private LayoutMath.Rect? Extents(ViewSheet sheet)
     {
-        var tb = new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstOrDefault();
+        var tb = SheetElements.Of(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstOrDefault();
         if (tb?.get_BoundingBox(sheet) is { } b && b.Max.X - b.Min.X > 0.3) return new LayoutMath.Rect(b.Min.X, b.Min.Y, b.Max.X, b.Max.Y);
         var o = sheet.Outline;
         return o is not null && o.Max.U - o.Min.U > 0.3 ? new LayoutMath.Rect(o.Min.U, o.Min.V, o.Max.U, o.Max.V) : null;
