@@ -141,30 +141,68 @@ public sealed class PrepareSubmissionTool : IRevitTool
                 var run = Read(key);
                 if (run is null) return ToolResult.Ok(new { run = false, stages = Stages(), note = "No submission run for this model yet: call action=plan with the berths." });
                 var list = berths.Count > 0 ? berths.Where(run.Berths.Contains).ToList() : run.Berths;
-                List<SubmissionFormat.Issue>? issues = null;
-                var notRead = new HashSet<int>();
-                if (args.OptBool("check", true))
+                if (!args.OptBool("check", true)) return Status(run, list, null);
+                // From the chat: the format check reads in short steps, each its own Revit API call (bug 164).
+                if (Bridge.Jobs.CanContinue(Name) is { } job)
                 {
-                    var sheets = SubmissionFormatTool.Read(doc, list);
-                    issues = SubmissionFormat.Check(sheets, list);
-                    foreach (var s in sheets.Where(s => s.Views.Any(v => v.NotJudged)))
-                        if (SubmissionFormat.Parse(s.Number) is { Berth: > 0 } at) notRead.Add(at.Berth);
+                    var chat = Bridge.Approvals.Call?.Chat;
+                    job.Continuation = StatusInSteps(job, chat, run, list);
+                    Bridge.Jobs.Report("Format check: listing the sheets");
+                    return ToolResult.Ok(new
+                    {
+                        status = "checking", job = job.Id,
+                        next = $"The progress list is checked against the model in short steps, and Revit stays usable meanwhile. Call wait_for_job (job_id {job.Id}) for it.",
+                    });
                 }
-                var shown = new SubmissionPlan.Run { Berths = list, First = run.First, Started = run.Started, Marks = run.Marks };
-                if (!list.Contains(run.First)) shown.First = list.FirstOrDefault();
-                var rows = SubmissionPlan.Progress(shown, issues, notRead);
-                return ToolResult.Ok(new
-                {
-                    first = run.First,
-                    progress = SubmissionPlan.Lines(shown, rows),
-                    open = issues?.Where(i => list.Contains(SubmissionPlan.BerthOf(i))).Select(i => new { berth = SubmissionPlan.BerthOf(i), sheet = i.Sheet, check = i.Check, problem = i.Problem, fix = i.Fix }).Take(60).ToList(),
-                    notReadYet = notRead.Count > 0 ? $"NOT COMPLETE: views of berth(s) {string.Join(", ", notRead.OrderBy(x => x))} are not read yet; call status again." : null,
-                    modelChecked = issues is not null,
-                    next = SubmissionPlan.Next(shown, rows, AnyOpen()),
-                });
+                return Status(run, list, SubmissionFormatTool.Read(doc, list));
             }
             default:
                 return ToolResult.Error("action is show, plan, mark or status.");
+        }
+    }
+
+    /// <summary>The status answer: the progress list, checked against <paramref name="sheets"/> when read. Needs no Revit.</summary>
+    private static ToolResult Status(SubmissionPlan.Run run, List<int> list, List<SubmissionFormat.Sheet>? sheets)
+    {
+        List<SubmissionFormat.Issue>? issues = null;
+        var notRead = new HashSet<int>();
+        if (sheets is not null)
+        {
+            issues = SubmissionFormat.Check(sheets, list);
+            foreach (var s in sheets.Where(s => s.Views.Any(v => v.NotJudged)))
+                if (SubmissionFormat.Parse(s.Number) is { Berth: > 0 } at) notRead.Add(at.Berth);
+        }
+        var shown = new SubmissionPlan.Run { Berths = list, First = run.First, Started = run.Started, Marks = run.Marks };
+        if (!list.Contains(run.First)) shown.First = list.FirstOrDefault();
+        var rows = SubmissionPlan.Progress(shown, issues, notRead);
+        return ToolResult.Ok(new
+        {
+            first = run.First,
+            progress = SubmissionPlan.Lines(shown, rows),
+            open = issues?.Where(i => list.Contains(SubmissionPlan.BerthOf(i))).Select(i => new { berth = SubmissionPlan.BerthOf(i), sheet = i.Sheet, check = i.Check, problem = i.Problem, fix = i.Fix }).Take(60).ToList(),
+            notReadYet = notRead.Count > 0 ? $"NOT COMPLETE: views of berth(s) {string.Join(", ", notRead.OrderBy(x => x))} are not read yet; call status again." : null,
+            modelChecked = issues is not null,
+            next = SubmissionPlan.Next(shown, rows, AnyOpen()),
+        });
+    }
+
+    /// <summary>The chat's status with its format check as the job's continuation; ends the job.</summary>
+    private static async Task<ToolResult> StatusInSteps(Bridge.Job job, Bridge.JobControl? chat, SubmissionPlan.Run run, List<int> list)
+    {
+        try
+        {
+            var reader = await SubmissionFormatTool.ReadInSteps(list, () => job.CancelRequested || chat?.Halting == true, ToolName).ConfigureAwait(false);
+            if (reader is null) return ToolResult.Error($"{CancelPoint.Stopped}. The progress check did not finish.");
+            return Status(run, list, reader.Result);
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Error($"The progress check stopped ({ex.GetType().Name}: {ex.Message}).");
+        }
+        finally
+        {
+            job.Finished = DateTime.UtcNow;
+            if (Bridge.Jobs.Running == job) Bridge.Jobs.Running = null;
         }
     }
 
