@@ -1,3 +1,4 @@
+using SketchProMax.Tools;
 using SketchProMax.Chat;
 
 /// <summary>
@@ -16,6 +17,15 @@ internal static class HeldMessageTests
         check("read cap: a job's read stops at 40 s only while the user used Revit lately",
             SketchProMax.Revit.GiveWayMath.ReadCap(true, true, 40, 90) == 40 && SketchProMax.Revit.GiveWayMath.ReadCap(true, false, 40, 90) == 90
             && SketchProMax.Revit.GiveWayMath.ReadCap(false, true, 40, 90) == 90, "");
+        check("saved check: a timed, file-writing check can be answered again", ReadReuseMath.KeepableSaved("var sw = System.Diagnostics.Stopwatch.StartNew(); File.WriteAllText(p, s); return n;"), "");
+        check("saved check: one that looks at the screen or selection is run each time",
+            !ReadReuseMath.KeepableSaved("return uidoc.Selection.GetElementIds().Count;") && !ReadReuseMath.KeepableSaved(""), "");
+        var since = new DateTime(2026, 12, 30, 22, 40, 0);
+        var few = ReadReuseMath.ChangedSince(since, [12, 5], [7]);
+        check("saved check: after a few changes it names them and says to read back only those",
+            few.Contains("3 element(s)") && few.Contains("5, 12") && few.Contains("deleted 7") && few.Contains("element_readback") && !few.Contains("Claude"), few);
+        check("saved check: nothing changed or too many: no list", ReadReuseMath.ChangedSince(since, [], []) == ""
+            && ReadReuseMath.ChangedSince(since, Enumerable.Range(1, 61).Select(i => (long)i).ToList(), []) == "", "");
     }
 
     public static void RunSources(string root, Action<string, bool, string> check)
@@ -30,6 +40,8 @@ internal static class HeldMessageTests
             end.IndexOf("left.AddRange(_s.Held);", StringComparison.Ordinal) is > 0 and var a && a < end.IndexOf("SendLeftover(left", StringComparison.Ordinal)
             && end.IndexOf("SetChatType(kind);", StringComparison.Ordinal) < end.IndexOf("SendLeftover(left", StringComparison.Ordinal), "");
         var learned = Read("Tools", "LearnedTools.cs");
+        check("saved check source: an unchanged model gives the kept answer before Revit is used", learned.IndexOf("Kept.Find(key", StringComparison.Ordinal) is > 0 and var f
+            && f < learned.IndexOf("RevitCodeToolBase.RunScript(app, Code", StringComparison.Ordinal) && learned.Contains("ReadReuseMath.ChangedSince("), "");
         check("read cap source: saved tools that only read take the job read cap", learned.Contains("ModifiesModel ? RevitCodeToolBase.CapSeconds : RunRevitQueryCodeTool.ReadCap()"), "");
     }
 }

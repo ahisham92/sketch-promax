@@ -96,6 +96,12 @@ internal static class ChangeTracker
         try { lock (Logs) Watchers[(Key(doc), who)] = new Log { Since = DateTime.Now }; } catch (Exception) { }
     }
 
+    /// <summary>The changes of this model are no longer kept for <paramref name="who"/>.</summary>
+    public static void Unwatch(Document doc, string who)
+    {
+        try { lock (Logs) Watchers.Remove((Key(doc), who)); } catch (Exception) { }
+    }
+
     /// <summary>What changed since <paramref name="who"/> last took it; null when unknown (not watched, too many, no tracker): read everything.</summary>
     public static Changes? TakeFor(Document doc, string who)
     {
