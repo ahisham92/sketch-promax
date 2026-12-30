@@ -42,6 +42,11 @@ internal static class HeldMessageTests
         var learned = Read("Tools", "LearnedTools.cs");
         check("saved check source: an unchanged model gives the kept answer before Revit is used", learned.IndexOf("Kept.Find(key", StringComparison.Ordinal) is > 0 and var f
             && f < learned.IndexOf("RevitCodeToolBase.RunScript(app, Code", StringComparison.Ordinal) && learned.Contains("ReadReuseMath.ChangedSince("), "");
+        var format = Read("Tools", "SubmissionFormatTool.cs");
+        var scoped = System.Text.RegularExpressions.Regex.Matches(format, @"new FilteredElementCollector\(doc, view\.Id\)").Count;
+        check("format check source (bug 202): plans aren't drawn to find matchlines or taggable elements; a view is asked only when it has no crop",
+            scoped == 1 && format.Contains("? new FilteredElementCollector(doc, view.Id)") && format.Contains("area is null") && format.Contains("ShownMatchlines(doc, index, view)"), scoped.ToString());
+        check("format check source (bug 202): berths [0] is refused, not read as every berth", format.Contains("asked.All(b => b <= 0)") && format.Contains("0 isn't a berth"), "");
         check("read cap source: saved tools that only read take the job read cap", learned.Contains("ModifiesModel ? RevitCodeToolBase.CapSeconds : RunRevitQueryCodeTool.ReadCap()"), "");
     }
 }

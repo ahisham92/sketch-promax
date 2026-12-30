@@ -55,7 +55,11 @@ public sealed class SubmissionFormatTool : IRevitTool
             {
                 var doc = app.ActiveUIDocument?.Document;
                 if (doc is null) return ToolResult.Error("No model is open.");
-                var berths = args.LongList("berths").Select(b => (int)b).Where(b => b > 0).Distinct().ToList();
+                var asked = args.LongList("berths").ToList();
+                // [0] once read as "every berth" and drew the whole set of a big model (bug 202): 0 isn't a berth.
+                if (asked.Count > 0 && asked.All(b => b <= 0))
+                    return ToolResult.Error("0 isn't a berth. Give the berth numbers to check (general 00 sheets are read with any berth's check), or all=true for the whole set only when the user asked for it.");
+                var berths = asked.Select(b => (int)b).Where(b => b > 0).Distinct().ToList();
                 if (berths.Count == 0 && args.OptLong("berth") is > 0 and var one) berths.Add((int)one);
                 // A job about some berths checks those, not the whole set (bug 176: a job for Berths 1 and 2 read all 175
                 // sheets of the model while every other job waited). The whole set only when asked (all=true).
@@ -364,9 +368,9 @@ public sealed class SubmissionFormatTool : IRevitTool
             // Asking a view what it shows is slow in a big model: once per plan for its matchlines, and once per tagged
             // category on a piles plan. Tags, notes and dimensions come from the model's lists by their view.
             var plan = view.ViewType is ViewType.FloorPlan or ViewType.EngineeringPlan or ViewType.CeilingPlan or ViewType.AreaPlan;
-            var shown = plan && index.Matchlines.Count > 0
-                ? new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_Matchline).WhereElementIsNotElementType().ToElementIds().Select(i => i.Value).ToHashSet()
-                : [];
+            // Found from the model's matchlines, never by asking the view (a collector of the view makes Revit draw it: on
+            // 30 Dec 2026 one check drew 122 berth views in a row and Revit stopped answering, bug 202).
+            var shown = plan && index.Matchlines.Count > 0 ? ShownMatchlines(doc, index, view) : [];
             Tags(doc, index, index.Tags[owner.Value].Where(x => here(x)), view, placed, _kind == "piles", shown);
             if (plan) placed.MatchlinesPastCrop = MatchlinesPastCrop(doc, index, view, shown);
         }
@@ -532,16 +536,47 @@ public sealed class SubmissionFormatTool : IRevitTool
         for (var i = 0; i < boxes.Count; i++)
             for (var j = 0; j < boxes.Count; j++)
                 if (i != j && boxes[i].U0 < boxes[j].U1 && boxes[j].U0 < boxes[i].U1 && boxes[i].V0 < boxes[j].V1 && boxes[j].V0 < boxes[i].V1) { placed.OverlappingTags++; break; }
+        // The elements in the plan's crop, from the model, not by asking the view (that draws it, bug 202).
+        var area = CropArea(view);
         foreach (var pair in tagged)
         {
-            foreach (var e in new FilteredElementCollector(doc, view.Id).OfCategoryId(new ElementId(pair.Key)).WhereElementIsNotElementType())
+            var found = area is null
+                ? new FilteredElementCollector(doc, view.Id).OfCategoryId(new ElementId(pair.Key)).WhereElementIsNotElementType()
+                : new FilteredElementCollector(doc).OfCategoryId(new ElementId(pair.Key)).WhereElementIsNotElementType().WherePasses(new BoundingBoxIntersectsFilter(area));
+            foreach (var e in found)
             {
+                if (area is not null && (e.IsHidden(view) || !InCropBox(view, e))) continue;
                 // On a matchline (null) an element is neither required to have a tag nor wrong to have one.
                 if (inside(e) != true) continue;
                 placed.Taggable++;
                 if (!pair.Value.Contains(e.Id.Value)) placed.UntaggedInside++;
             }
         }
+    }
+
+    /// <summary>The middle of the element's box lies inside the plan's crop (a turned crop's model box is bigger than it).</summary>
+    private static bool InCropBox(View view, Element e)
+    {
+        try
+        {
+            if (e.get_BoundingBox(null) is not { } box || view.CropBox is not { } crop) return true;
+            var p = crop.Transform.Inverse.OfPoint((box.Min + box.Max) / 2);
+            return p.X >= crop.Min.X && p.X <= crop.Max.X && p.Y >= crop.Min.Y && p.Y <= crop.Max.Y;
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException) { return true; }
+    }
+
+    /// <summary>A plan's crop as a model box (any height), or null when it has no crop to go by.</summary>
+    private static Outline? CropArea(View view)
+    {
+        try
+        {
+            if (!view.CropBoxActive || view.CropBox is not { } crop) return null;
+            var t = crop.Transform;
+            var corners = (from x in new[] { crop.Min.X, crop.Max.X } from y in new[] { crop.Min.Y, crop.Max.Y } select t.OfPoint(new XYZ(x, y, 0))).ToList();
+            return new Outline(new XYZ(corners.Min(c => c.X), corners.Min(c => c.Y), -10000), new XYZ(corners.Max(c => c.X), corners.Max(c => c.Y), 10000));
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException) { return null; }
     }
 
     /// <summary>
@@ -595,6 +630,34 @@ public sealed class SubmissionFormatTool : IRevitTool
             }
             return result;
         };
+    }
+
+    /// <summary>
+    /// The matchlines a plan shows, without drawing it: not hidden there, their category on, on the plan's level when they
+    /// have one, and their sketch crossing the plan's crop when both are known.
+    /// </summary>
+    private static HashSet<long> ShownMatchlines(Document doc, Index index, View view)
+    {
+        var set = new HashSet<long>();
+        try
+        {
+            if (view.GetCategoryHidden(new ElementId(BuiltInCategory.OST_Matchline))) return set;
+            var crop = CropClip.For(view);
+            var level = (view as ViewPlan)?.GenLevel?.Id;
+            foreach (var ml in index.Matchlines)
+            {
+                if (ml.IsHidden(view)) continue;
+                if (level is not null && ml.LevelId is { } at && at != ElementId.InvalidElementId && at != level) continue;
+                if (crop is not null && TrimMatchlinesTool.SketchOf(doc, ml) is { } sketch)
+                {
+                    var curves = sketch.Profile.Cast<CurveArray>().SelectMany(a => a.Cast<Curve>()).ToList();
+                    if (curves.Count > 0 && !curves.Any(c => crop.Clip(c, 0).Count > 0)) continue;
+                }
+                set.Add(ml.Id.Value);
+            }
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException) { /* not judged */ }
+        return set;
     }
 
     /// <summary>The matchlines the view shows that run past its crop (ones hidden and redrawn by trim_matchlines are not shown).</summary>
