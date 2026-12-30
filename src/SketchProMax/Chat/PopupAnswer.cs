@@ -44,12 +44,14 @@ internal static class PopupAnswer
     }
 
     /// <summary>
-    /// Revit's "Changes Not Synchronized with Central" question (closing a local copy, or Revit, with changes not yet
-    /// synchronized), by its id or English text. Sketch ProMax answers it with its first option, "Synchronize with central",
-    /// whoever started the close and whether or not the user is at the PC: "I can not press anything anyway synchronize by
-    /// yourself always" (30 Dec 2026, bug 168: the dialog stood 10+ minutes in a port model's window, Revit's thread stopped
-    /// and every chat job of that window waited on it). Never "Save locally" or "Do not save the project", which drop the
-    /// changes from central. Only a task dialog: Revit's own Synchronize with Central window (the user's command) is not one.
+    /// Revit's "Changes Not Synchronized with Central" question, by its id (TaskDialog_Changes_Not_Synchronized_With_Central)
+    /// or English text: Revit's timed sync reminder ("STCReminder" in the journal: "Your model X contains changes that have
+    /// not been synchronized with the central model. What do you want to do?", links 1001 Synchronize with central, 1002
+    /// Synchronize and set reminder intervals, 1003 Do not synchronize and set reminder intervals). Sketch ProMax answers it
+    /// with 1001, whoever is at the PC: "I can not press anything anyway synchronize by yourself always" (30 Dec 2026, bug
+    /// 168: the reminder stood from 14:31 to 14:44 in a port model's window, Revit's thread stopped and every chat job of
+    /// that window waited). Closing a model asks another question (<see cref="AsksToSaveOnClose"/>). Only a task dialog:
+    /// Revit's own Synchronize with Central window (the user's command) is not one.
     /// </summary>
     public static bool AsksToSyncOnClose(string? dialogId, string? message)
     {
@@ -63,7 +65,30 @@ internal static class PopupAnswer
                                   Has("have not been synchronised") || Has("not synchronised") || Has("unsynchronized"));
     }
 
-    /// <summary>The answer to <see cref="AsksToSyncOnClose"/>: the first command link, "Synchronize with central".</summary>
+    /// <summary>
+    /// Revit's question when a model with changes closes, by its id (TaskDialog_Changes_Not_Saved) or English text: "You
+    /// have made changes to model X that have not been saved. What do you want to do?". For a local copy of a central model
+    /// its links are 1001 Synchronize with central, 1002 Save locally, 1003 Do not save the project, and Sketch ProMax answers
+    /// 1001; for any other model the links differ, so the caller answers only when <see cref="ModelIn"/> names a local copy
+    /// of a central model.
+    /// </summary>
+    public static bool AsksToSaveOnClose(string? dialogId, string? message)
+    {
+        var id = (dialogId ?? "").Replace("_", "").Replace(" ", "");
+        if (id.IndexOf("ChangesNotSaved", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        var m = message ?? "";
+        return m.IndexOf("have not been saved", StringComparison.OrdinalIgnoreCase) >= 0 &&
+               m.IndexOf("made changes to model", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>The model file a question names ("... model N-RVT-X_user.rvt ..."), or "".</summary>
+    public static string ModelIn(string? message)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(message ?? "", @"model\s+(.+?\.rvt)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value.Trim() : "";
+    }
+
+    /// <summary>The answer to <see cref="AsksToSyncOnClose"/> and <see cref="AsksToSaveOnClose"/>: the first command link, "Synchronize with central".</summary>
     public const int SyncWithCentral = FirstLink;
 
     /// <summary>At most this many sync answers for one model in <see cref="SyncTryWindow"/>: when the sync can't go through
