@@ -98,24 +98,22 @@ public sealed class PrepareSubmissionTool : IRevitTool
                 }
                 var rows = SubmissionPlan.Progress(run, null);
                 var rest = SubmissionPlan.Order(run).Where(b => b != run.First && !SubmissionPlan.BerthDone(rows, b)).ToList();
-                return ToolResult.Ok(new
+                // At the start: what each berth lacks against the other berths of the model (bug 182), so it goes into the
+                // berth's job from the first step and no one has to remind it. Read in short steps from the chat; every berth's
+                // list is kept, and later runs read only what changed.
+                if (Bridge.Jobs.CanContinue(Name) is { } planJob)
                 {
-                    berths = SubmissionPlan.Order(run),
-                    first = run.First,
-                    carriedOn = carried ? $"An earlier run of this model is kept: {run.Marks.Count(m => m.Value.State == "done")} stage(s) already marked done. Build on them; nothing is redone." : null,
-                    stages = Stages(),
-                    jobs = new
+                    var chat = Bridge.Approvals.Call?.Chat;
+                    planJob.ReadsInSteps = true;
+                    planJob.Continuation = PlanInSteps(planJob, chat, run, rows, rest, carried);
+                    Bridge.Jobs.Report("Comparing the berths");
+                    return ToolResult.Ok(new
                     {
-                        first = SubmissionPlan.BerthDone(rows, run.First) ? null : new
-                        {
-                            title = SubmissionPlan.Title(run.First, true), task = SubmissionPlan.Task(run, run.First), done_when = SubmissionPlan.DoneWhen(run.First), kind = "everyday",
-                            single = $"Berth {run.First} is finished first and alone, so the user sees it and the other berths replay its way of working.",
-                        },
-                        rest = rest.Select(b => new { title = SubmissionPlan.Title(b, false), task = SubmissionPlan.Task(run, b), done_when = SubmissionPlan.DoneWhen(b), kind = "everyday" }).ToList(),
-                    },
-                    progress = SubmissionPlan.Lines(run, rows),
-                    next = SubmissionPlan.Next(run, rows, AnyOpen()),
-                });
+                        status = "comparing the berths", job = planJob.Id,
+                        next = $"The berths are compared with each other in short steps (Revit stays usable). Call wait_for_job (job_id {planJob.Id}) for the plan and its jobs.",
+                    });
+                }
+                return Planned(run, rows, rest, carried, SubmissionFormatTool.Complete(doc)?.Issues(run.Berths) ?? []);
             }
             case "mark":
             {
@@ -155,21 +153,65 @@ public sealed class PrepareSubmissionTool : IRevitTool
                         next = $"The progress list is checked against the model in short steps, and Revit stays usable meanwhile. Call wait_for_job (job_id {job.Id}) for it.",
                     });
                 }
-                return Status(run, list, SubmissionFormatTool.Read(doc, list));
+                return Status(run, list, SubmissionFormatTool.Read(doc, list), SubmissionFormatTool.Complete(doc));
             }
             default:
                 return ToolResult.Error("action is show, plan, mark or status.");
         }
     }
 
+    /// <summary>The plan's answer, with each berth's gaps against the other berths in its job's task. Needs no Revit.</summary>
+    private static ToolResult Planned(SubmissionPlan.Run run, List<SubmissionPlan.Row> rows, List<int> rest, bool carried, List<SubmissionFormat.Issue> gaps)
+    {
+        string Task(int b) => SubmissionPlan.Task(run, b) + SubmissionPlan.GapsText(gaps, b);
+        return ToolResult.Ok(new
+                {
+                    berths = SubmissionPlan.Order(run),
+                    first = run.First,
+                    carriedOn = carried ? $"An earlier run of this model is kept: {run.Marks.Count(m => m.Value.State == "done")} stage(s) already marked done. Build on them; nothing is redone." : null,
+                    stages = Stages(),
+                    jobs = new
+                    {
+                        first = SubmissionPlan.BerthDone(rows, run.First) ? null : new
+                        {
+                            title = SubmissionPlan.Title(run.First, true), task = Task(run.First), done_when = SubmissionPlan.DoneWhen(run.First), kind = "everyday",
+                            single = $"Berth {run.First} is finished first and alone, so the user sees it and the other berths replay its way of working.",
+                        },
+                        rest = rest.Select(b => new { title = SubmissionPlan.Title(b, false), task = Task(b), done_when = SubmissionPlan.DoneWhen(b), kind = "everyday" }).ToList(),
+                    },
+                    progress = SubmissionPlan.Lines(run, rows),
+                    againstOtherBerths = gaps.Count > 0
+                        ? gaps.Take(60).Select(i => new { berth = SubmissionPlan.BerthOf(i), sheet = i.Sheet, check = i.Check, problem = i.Problem, fix = i.Fix }).ToList()
+                        : null,
+                    againstOtherBerthsNote = gaps.Count > 0 ? $"{gaps.Count} thing(s) the other berths have that these berths lack or have differently: each is in its berth's job task (stage model and the sheet stages)." : null,
+                    next = SubmissionPlan.Next(run, rows, AnyOpen()),
+                });
+    }
+
+    private static async Task<ToolResult> PlanInSteps(Bridge.Job job, Bridge.JobControl? chat, SubmissionPlan.Run run, List<SubmissionPlan.Row> rows, List<int> rest, bool carried)
+    {
+        try
+        {
+            var contents = await SubmissionFormatTool.CompleteInStep(() => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
+            return Planned(run, rows, rest, carried, contents?.Issues(run.Berths) ?? []);
+        }
+        finally
+        {
+            job.Finished = DateTime.UtcNow;
+            if (Bridge.Jobs.Running == job) Bridge.Jobs.Running = null;
+        }
+    }
+
     /// <summary>The status answer: the progress list, checked against <paramref name="sheets"/> when read. Needs no Revit.</summary>
-    private static ToolResult Status(SubmissionPlan.Run run, List<int> list, List<SubmissionFormat.Sheet>? sheets)
+    private static ToolResult Status(SubmissionPlan.Run run, List<int> list, List<SubmissionFormat.Sheet>? sheets, SubmissionFormatTool.Contents? contents = null)
     {
         List<SubmissionFormat.Issue>? issues = null;
         var notRead = new HashSet<int>();
         if (sheets is not null)
         {
             issues = SubmissionFormat.Check(sheets, list);
+            // At the end too: nothing the other berths have may be missing (bug 182).
+            if (contents is not null) issues.AddRange(contents.Issues(list));
             foreach (var s in sheets.Where(s => s.Views.Any(v => v.NotJudged)))
                 if (SubmissionFormat.Parse(s.Number) is { Berth: > 0 } at) notRead.Add(at.Berth);
         }
@@ -194,7 +236,8 @@ public sealed class PrepareSubmissionTool : IRevitTool
         {
             var reader = await SubmissionFormatTool.ReadInSteps(list, () => job.CancelRequested || chat?.Halting == true, ToolName).ConfigureAwait(false);
             if (reader is null) return ToolResult.Error($"{CancelPoint.Stopped}. The progress check did not finish.");
-            return Status(run, list, reader.Result);
+            var contents = await SubmissionFormatTool.CompleteInStep(() => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
+            return Status(run, list, reader.Result, contents);
         }
         catch (Exception ex)
         {

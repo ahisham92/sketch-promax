@@ -30,6 +30,7 @@ public sealed class ToolRegistry
         new GetElementParametersTool(),
         new ListViewsAndSheetsTool(),
         new SheetReadbackTool(),
+        new BerthGapsTool(),
         new ListViewTemplatesTool(),
         new ListTypesTool(),
         new ListRevisionsTool(),

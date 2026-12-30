@@ -11,8 +11,8 @@ internal static class SubmissionPlanTests
     public static void Run(Action<string, bool, string> check)
     {
         check("submission plan: the fixed stages, in order, end with the final check",
-            SubmissionPlan.Stages.Select(s => s.Key).SequenceEqual(["sheets", "look", "tags", "dims", "schedules", "titleblock", "notes", "review"]), "");
-        var known = new HashSet<string> { "Sheets", "Completeness", "Names", "Views", "Scale", "Fit", "Tags", "Dimensions", "Schedules", "Key plan", "Title block", "Cross-references", "*" };
+            SubmissionPlan.Stages.Select(s => s.Key).SequenceEqual(["model", "sheets", "look", "tags", "dims", "schedules", "titleblock", "notes", "review"]), "");
+        var known = new HashSet<string> { "Sheets", "Completeness", "Names", "Views", "Scale", "Fit", "Tags", "Dimensions", "Schedules", "Key plan", "Title block", "Cross-references", "Model", "Notes", "*" };
         check("submission plan: every stage's check lines are lines the format check gives",
             SubmissionPlan.Stages.SelectMany(s => s.Checks).All(known.Contains), "");
 
@@ -51,7 +51,7 @@ internal static class SubmissionPlanTests
 
         var lines = SubmissionPlan.Lines(run, rows);
         check("submission plan: one progress list, a line per berth (first one first) and the total",
-            lines.Count == 4 && lines[0].StartsWith("Berth 4 (first): 8 of 8") && lines[1].StartsWith("Berth 5: 0 of 8") && lines[3].StartsWith("Overall: 8 of 24"), string.Join(" | ", lines));
+            lines.Count == 4 && lines[0].StartsWith("Berth 4 (first): 9 of 9") && lines[1].StartsWith("Berth 5: 0 of 9") && lines[3].StartsWith("Overall: 9 of 27"), string.Join(" | ", lines));
 
         check("submission plan: a mark for a stage or berth that isn't there is refused",
             SubmissionPlan.SetMark(run, 4, "colours", "done", "", Now) is not null && SubmissionPlan.SetMark(run, 9, "tags", "done", "", Now) is not null
