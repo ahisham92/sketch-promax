@@ -197,10 +197,11 @@ internal sealed class JobBoard
     /// change waits its turn: changes are applied one at a time), applying (its change runs in Revit) and synchronizing (auto
     /// sync, Revit.AutoSyncRule: every job's Revit work waits while the model is synchronized with central), and waiting for
     /// Revit (<see cref="Blocked"/>: Revit takes no work at all, a command or dialog of its own holds it; the call is sent
-    /// again by itself once Revit is free, 19 Nov 2026).
+    /// again by itself once Revit is free, 19 Nov 2026), and giving way (<see cref="GivingWay"/>: the user works in Revit,
+    /// so the call waits until they pause, Revit.GiveWay, bug 180).
     /// </summary>
     public const string Thinking = "thinking", Reading = "reading", WaitingToApply = "waiting", Applying = "applying", Syncing = "syncing",
-        Blocked = "blocked";
+        Blocked = "blocked", GivingWay = "givingway";
 
     /// <summary>How many jobs may run at once (Settings, Chat tab): the default, and the range allowed.</summary>
     public const int DefaultLimit = 3, MinLimit = 1, MaxLimit = 6;
@@ -1073,7 +1074,7 @@ internal sealed class JobBoard
 
     /// <summary>What an active job is doing: thinking, reading, waiting (to apply) or applying; "" when it isn't active.</summary>
     public static string ActivityOf(ChatJob job) =>
-        !job.Active ? "" : job.State == Waiting ? WaitingToApply : job.Activity is Reading or Applying or Syncing or Blocked ? job.Activity : Thinking;
+        !job.Active ? "" : job.State == Waiting ? WaitingToApply : job.Activity is Reading or Applying or Syncing or Blocked or GivingWay ? job.Activity : Thinking;
 
     /// <summary>
     /// Jobs saved while running (Revit closed, the chat was left, a version switch): nothing is lost. A job waiting to start
@@ -1145,7 +1146,7 @@ internal sealed class JobBoard
         Running or Waiting when JobPause.IsHeld(job.Key) => "Handing over to you…",
         Queued => "Waiting to start",
         Waiting => job.Ahead > 1 ? $"Waiting to apply ({job.Ahead - 1} ahead)" : "Waiting to apply",
-        Running => ActivityOf(job) switch { Reading => "Reading the model", Applying => "Applying changes", Syncing => "Synchronizing with central", Blocked => "Waiting for Revit to be free", _ => "Thinking" },
+        Running => ActivityOf(job) switch { Reading => "Reading the model", Applying => "Applying changes", Syncing => "Synchronizing with central", Blocked => "Waiting for Revit to be free", GivingWay => Revit.GiveWayMath.CardLine, _ => "Thinking" },
         Done => "Done",
         Failed => "Ended with a problem",
         Stopped => job.OverBudget ? "Paused at its budget" : TakenOver(job) ? "Taken over by you" : job.Paused ? "Paused" : "Stopped",
