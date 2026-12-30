@@ -38,7 +38,20 @@ internal static class RunningCall
         public string Arguments { get; set; } = "";
         /// <summary>The key of a code call's whole code (<see cref="CrashedCode.Key"/>), so the same code is known after a crash; "" for other calls.</summary>
         public string CodeKey { get; set; } = "";
+        /// <summary>Revit's journal of this process, so the next start can read when Revit hit its own error (bug 173).</summary>
+        public string Journal { get; set; } = "";
+        /// <summary>Set once the call ended and nothing else is running: the file then keeps the last call, for a crash between calls.</summary>
+        public string Ended { get; set; } = "";
+        /// <summary>The call that ended last before this one started, and when ("" when none this session).</summary>
+        public string LastTool { get; set; } = "";
+        public string LastEnded { get; set; } = "";
     }
+
+    /// <summary>This Revit's journal file (Application.RecordingJournalFilename), set at start; null or "" when unknown.</summary>
+    public static string? Journal;
+
+    /// <summary>The last call that ended (tool and time), named in the next call's file.</summary>
+    private static (string Tool, string Time)? _last;
 
     private static string Folder => FolderOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SketchProMax", "logs");
 
@@ -58,9 +71,11 @@ internal static class RunningCall
             Time = DateTime.Now.ToString("s"), Where = where, Tool = tool, Model = model ?? "", Version = Version,
             Arguments = arguments.Length > MaxArgs ? arguments.Substring(0, MaxArgs) + "…" : arguments,
             CodeKey = CrashedCode.IsCodeTool(tool) && CrashedCode.CodeOf(args) is { Length: > 0 } code ? CrashedCode.Key(code) : "",
+            Journal = Journal ?? "",
         };
         lock (Gate)
         {
+            if (_last is { } last) { entry.LastTool = last.Tool; entry.LastEnded = last.Time; }
             Open.Push(entry);
             Save(entry);
         }
@@ -85,8 +100,17 @@ internal static class RunningCall
         if (!Enabled) return;
         lock (Gate)
         {
-            if (Open.Count > 0) Open.Pop();
+            var ended = Open.Count > 0 ? Open.Pop() : null;
+            var now = DateTime.Now.ToString("s");
+            if (ended is not null) _last = (ended.Tool, now);
             if (Open.Count > 0) Save(Open.Peek());
+            else if (ended is not null)
+            {
+                // Nothing runs now: the file keeps the call that just ended, marked ended, so a crash between calls can say
+                // what ran last (bug 173). Clear removes it when Revit closes normally.
+                ended.Ended = now;
+                Save(ended);
+            }
             else Delete(FileOf(Pid));
         }
     }
@@ -97,6 +121,7 @@ internal static class RunningCall
         lock (Gate)
         {
             Open.Clear();
+            _last = null;
             Delete(FileOf(Pid));
         }
     }
@@ -105,12 +130,19 @@ internal static class RunningCall
     /// The calls earlier Revit sessions closed during: the files of processes that are no longer a running Revit, each
     /// as one line for the activity log (their files are removed). Never this process's own.
     /// </summary>
-    public static List<string> Recover() => Recover(Pid, IsRevitRunning, CrashedCode.Remember);
+    public static List<string> Recover() => Recover(Pid, IsRevitRunning, CrashedCode.Remember, ReadJournalTail);
 
     /// <summary>What <see cref="Recover"/> found, by process id: the field test's interrupted report names the call too.</summary>
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> Recovered = new();
 
-    internal static List<string> Recover(int self, Func<int, bool> alive, Action<Entry>? remember = null)
+    /// <summary>
+    /// The files of Revit processes that are gone. A call still running is described and remembered (its code refused
+    /// next time), unless Revit's journal shows that Revit hit its own error before the call started: then the call was
+    /// only caught in the crash and is not blamed (bug 173: on 2026-12-30 Revit failed during its own worksharing refresh
+    /// and a join check that started 10 s later was named as the cause). A file left after a call ended says something
+    /// only when the journal shows a crash: nothing of Sketch ProMax was running, and which call ran last.
+    /// </summary>
+    internal static List<string> Recover(int self, Func<int, bool> alive, Action<Entry>? remember = null, Func<string, IReadOnlyList<string>>? journal = null)
     {
         var lines = new List<string>();
         string[] files;
@@ -125,10 +157,16 @@ internal static class RunningCall
                 var entry = JsonSerializer.Deserialize<Entry>(File.ReadAllText(file));
                 if (entry is not null)
                 {
-                    lines.Add(Describe(entry));
-                    Recovered[pid] = Describe(entry);
-                    // The chat hears of it, and the same code is refused from now on (bug 139); not for a test's file.
-                    remember?.Invoke(entry);
+                    var crash = entry.Journal.Length > 0 && journal is not null ? CrashIn(journal(entry.Journal)) : null;
+                    var line = Describe(entry, crash);
+                    if (line is not null)
+                    {
+                        lines.Add(line);
+                        Recovered[pid] = line;
+                    }
+                    // The chat hears of it, and the same code is refused from now on (bug 139); not for a test's file, and
+                    // not for a call that only started after Revit had already failed, or one that had ended.
+                    if (entry.Ended.Length == 0 && !StartedAfter(entry, crash)) remember?.Invoke(entry);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
@@ -137,11 +175,82 @@ internal static class RunningCall
         return lines;
     }
 
-    /// <summary>The activity log's line for a call Revit closed during.</summary>
-    internal static string Describe(Entry e) =>
-        $"Revit closed by itself while {e.Tool} was running" + (e.Where.Length > 0 ? $" (from {e.Where})" : "") +
-        (e.Model.Length > 0 ? $" on '{e.Model}'" : "") + $", started {e.Time}" + (e.Version.Length > 0 ? $", Sketch ProMax {e.Version}" : "") +
-        ". Its arguments: " + (e.Arguments.Length > 0 ? e.Arguments : "(none)");
+    /// <summary>Revit's own error in a journal: when it happened (the journal's last time before it) and its code ("" when not given).</summary>
+    internal sealed record Crash(DateTime At, string Code);
+
+    private static readonly System.Text.RegularExpressions.Regex JournalStamp =
+        new("^\\s*'[A-Z] (?<t>\\d{2}-\\w{3}-\\d{4} \\d{2}:\\d{2}:\\d{2})");
+    private static readonly System.Text.RegularExpressions.Regex ExceptionCode = new("ExceptionCode=(?<c>0x[0-9A-Fa-f]+)");
+
+    /// <summary>
+    /// Revit's fatal error in the journal's lines, or null: the last ExceptionCode= line (written as Revit goes down), timed
+    /// by the "Exception occurred" line just before it when there is one (that is when it happened; the code line comes
+    /// seconds later), else the last "Exception occurred" line.
+    /// </summary>
+    internal static Crash? CrashIn(IReadOnlyList<string> lines)
+    {
+        int codeAt = -1, occurred = -1;
+        for (var i = lines.Count - 1; i >= 0 && codeAt < 0; i--)
+            if (lines[i].IndexOf("ExceptionCode=", StringComparison.Ordinal) >= 0) codeAt = i;
+        var from = codeAt >= 0 ? codeAt : lines.Count - 1;
+        for (var i = from; i >= 0 && i >= from - 400 && occurred < 0; i--)
+            if (lines[i].IndexOf("Exception occurred", StringComparison.OrdinalIgnoreCase) >= 0) occurred = i;
+        if (codeAt < 0 && occurred < 0) return null;
+        var at = occurred >= 0 ? occurred : codeAt;
+        for (var i = at; i >= 0; i--)
+        {
+            var m = JournalStamp.Match(lines[i]);
+            if (m.Success && DateTime.TryParseExact(m.Groups["t"].Value, "dd-MMM-yyyy HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var t))
+                return new Crash(t, codeAt >= 0 && ExceptionCode.Match(lines[codeAt]) is { Success: true } c ? c.Groups["c"].Value : "");
+        }
+        return null;
+    }
+
+    /// <summary>True when the call started clearly after Revit's own error (2 s, as journal times are to the second).</summary>
+    internal static bool StartedAfter(Entry e, Crash? crash) =>
+        crash is not null && DateTime.TryParse(e.Time, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var start)
+        && start >= crash.At.AddSeconds(2);
+
+    /// <summary>The activity log's line for a call Revit closed during (null: an ended call and no crash in the journal: nothing to say).</summary>
+    internal static string? Describe(Entry e, Crash? crash = null)
+    {
+        var error = crash is null ? "" : $"Revit hit its own error{(crash.Code.Length > 0 ? " " + crash.Code : "")} at {crash.At:HH:mm:ss} (its journal)";
+        var last = e.LastTool.Length > 0 ? $" The call before it, {e.LastTool}, ended at {Clock(e.LastEnded)}." : "";
+        if (e.Ended.Length > 0)
+            return crash is null ? null
+                : $"Revit closed by itself: {error}, while nothing of Sketch ProMax was running" + (e.Model.Length > 0 ? $" on '{e.Model}'" : "") +
+                  $". The last call, {e.Tool} (from {e.Where}), ended at {Clock(e.Ended)}" + (e.Version.Length > 0 ? $", Sketch ProMax {e.Version}." : ".");
+        var where = (e.Where.Length > 0 ? $" (from {e.Where})" : "") + (e.Model.Length > 0 ? $" on '{e.Model}'" : "");
+        var args = ". Its arguments: " + (e.Arguments.Length > 0 ? e.Arguments : "(none)");
+        var version = e.Version.Length > 0 ? $", Sketch ProMax {e.Version}" : "";
+        if (StartedAfter(e, crash))
+            return $"Revit closed by itself: {error}, before {e.Tool}{where} started at {Clock(e.Time)}{version}, so {e.Tool} did not cause it " +
+                   "(it was only caught in the crash and is not held back)." + last + args;
+        return $"Revit closed by itself while {e.Tool} was running{where}, started {e.Time}{version}" +
+               (crash is null ? "" : $". {error}") + "." + last + args.Substring(1);
+    }
+
+    private static string Clock(string time) =>
+        DateTime.TryParse(time, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) ? t.ToString("HH:mm:ss") : time;
+
+    /// <summary>The journal's last 512 KB, as lines (the file of a closed Revit, so nothing else holds it). Never throws.</summary>
+    internal static IReadOnlyList<string> ReadJournalTail(string file)
+    {
+        var lines = new List<string>();
+        try
+        {
+            if (!File.Exists(file)) return lines;
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var bytes = 512 * 1024;
+            if (stream.Length > bytes) stream.Seek(-bytes, SeekOrigin.End);
+            using var reader = new StreamReader(stream);
+            if (stream.Position > 0) reader.ReadLine();
+            while (reader.ReadLine() is { } line) lines.Add(line);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return lines;
+    }
 
     /// <summary>True when <paramref name="pid"/> is a running Revit (the field test's journal uses the same check).</summary>
     internal static bool IsRevitRunning(int pid)
