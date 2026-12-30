@@ -2416,7 +2416,9 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
                 : new AttachedSoFar();
             // What changed since the last answer, the active view and the selection: a follow-up needn't read the model again to know.
             // And the jobs as they are, with the changes each made, so "what is done?" is answered from them (bug 132).
-            var sent = text + hint + (_board is { } jobs ? JobTruth.Note(jobs.Snapshot()) : "") + Revit.ChatModelWatch.Note(_conv.Key);
+            // And the questions still open, so a message that settles one closes it (bug 167).
+            var sent = text + hint + (_board is { } jobs ? JobTruth.Note(jobs.Snapshot()) + AskRules.OpenQuestionsNote(text, jobs.Questions.Open()) : "")
+                + Revit.ChatModelWatch.Note(_conv.Key);
             turn.Line = await On(Task.Run(() => BuildMessage(sent, attachments, used)));
             (_conv.AttachedBytes, _conv.AttachedPages, _conv.AttachedSession) = (used.Bytes, used.Pages, _conv.SessionId);
         }

@@ -59,6 +59,24 @@ internal sealed partial class ChatPane
         return _questionsScroll;
     }
 
+    /// <summary>
+    /// Another Revit window with this chat open (two locals of one central) answered or closed questions since this one read
+    /// the chat: they leave this window's Questions tab and phone too, so the user isn't asked twice (bug 167). Never throws.
+    /// </summary>
+    private void PickUpOtherWindow()
+    {
+        try
+        {
+            if (_sample || _conv.File.Length == 0 || _conv.SavedStamp == default || !System.IO.File.Exists(_conv.File)) return;
+            if (System.IO.File.GetLastWriteTimeUtc(_conv.File) <= _conv.SavedStamp) return;
+            if (ChatStore.Read(_conv.File) is not { } theirs || ChatStore.MergeAnswers(_conv, theirs) == 0) return;
+            ShowQuestionsPill();
+            if (_questionsShown) RenderQuestions();
+            SyncPhoneQuestions();
+        }
+        catch (Exception) { /* tried again at the next tick */ }
+    }
+
     private void ShowQuestionsPill()
     {
         if (_questionsPill is null) return;
@@ -79,6 +97,7 @@ internal sealed partial class ChatPane
     private void ShowQuestions()
     {
         if (_questionsScroll is null) return;
+        PickUpOtherWindow(); // what the other Revit window answered isn't shown here as open (bug 167)
         if (_viewJob is not null) ShowCoordinator(focus: false);
         CloseDrawer();
         _questionsShown = true;

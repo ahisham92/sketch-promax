@@ -155,7 +155,7 @@ internal static class ChatStore
             // copy read it: its newer messages and questions are kept, not written over (bug 165).
             if (conversation.File.Length > 0 && conversation.SavedStamp != default && File.Exists(conversation.File)
                 && File.GetLastWriteTimeUtc(conversation.File) > conversation.SavedStamp && Read(conversation.File) is { } theirs)
-                MergeNewer(conversation, theirs);
+                MergeNewer(conversation, theirs, jobsHeldByThem: ChatLease.HeldElsewhere(conversation.File));
             if (conversation.Items.Count > MaxItems)
             {
                 var (kept, removedBeforeRecall) = Trim(conversation.Items, MaxItems, conversation.RecallCount);
@@ -191,8 +191,15 @@ internal static class ChatStore
     /// central held one chat; the window that hadn't seen the user's message with the WE drawing could save over it. What
     /// both have stays as this copy holds it. Returns how many were added.
     /// </summary>
-    internal static int MergeNewer(Conversation mine, Conversation theirs)
+    internal static int MergeNewer(Conversation mine, Conversation theirs, bool jobsHeldByThem = false)
     {
+        // The jobs belong to the window that holds the chat (ChatLease, bug 166): a window that doesn't hold it writes the
+        // holder's jobs as they are, never its own older copy (bug 167: an update in the other window dropped jobs 4 to 10).
+        if (jobsHeldByThem && theirs.Jobs.Count > 0)
+        {
+            mine.Jobs.Clear();
+            mine.Jobs.AddRange(theirs.Jobs);
+        }
         static string Id(ChatItem i) => $"{i.Time.Ticks}|{i.Kind}|{i.Job}|{(i.Text ?? "").Length}";
         var have = new HashSet<string>(mine.Items.Select(Id), StringComparer.Ordinal);
         var added = theirs.Items.Where(i => have.Add(Id(i))).ToList();
@@ -205,8 +212,27 @@ internal static class ChatStore
         var asked = new HashSet<int>(mine.Questions.Select(q => q.Number));
         var questions = theirs.Questions.Where(q => asked.Add(q.Number)).ToList();
         mine.Questions.AddRange(questions);
+        MergeAnswers(mine, theirs);
         if (mine.Recall.Length == 0 && theirs.Recall.Length > 0) (mine.Recall, mine.RecallCount) = (theirs.Recall, theirs.RecallCount);
         return added.Count + questions.Count;
+    }
+
+    /// <summary>
+    /// A question this copy still shows as open that the other copy has answered or closed takes that answer (bug 167): on
+    /// 30 Dec the user answered Q1 in one Revit window and the other window kept showing it, so it was answered twice.
+    /// Returns how many changed.
+    /// </summary>
+    internal static int MergeAnswers(Conversation mine, Conversation theirs)
+    {
+        var changed = 0;
+        foreach (var q in mine.Questions)
+        {
+            if (!q.Open || theirs.Questions.FirstOrDefault(t => t.Number == q.Number) is not { } other || other.Open) continue;
+            if (other.Version != q.Version) continue; // a different question under the same number
+            (q.Answer, q.AnsweredAt, q.Closed, q.Sent, q.Unclear) = (other.Answer, other.AnsweredAt, other.Closed, true, false);
+            changed++;
+        }
+        return changed;
     }
 
     /// <summary>

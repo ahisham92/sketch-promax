@@ -132,6 +132,37 @@ internal static class BuildOnEarlierTests
             store.Contains("File.GetLastWriteTimeUtc(conversation.File) > conversation.SavedStamp && Read(conversation.File) is { } theirs")
             && store.IndexOf("MergeNewer(conversation, theirs);", StringComparison.Ordinal) < store.IndexOf("if (conversation.Items.Count > MaxItems)", StringComparison.Ordinal)
             && store.Contains("conversation.SavedStamp = File.GetLastWriteTimeUtc(file);") && store.Contains("conv.SavedStamp = File.GetLastWriteTimeUtc(file);"), "");
+
+        // Bug 167: answered or settled questions kept coming back (the other window still showed them; a message that settled them left them open).
+        var mineQ = new Conversation { Id = "c3" };
+        mineQ.Questions.Add(new UserAsk { Number = 1, Text = "Chamber tops?", Asked = t0 });
+        mineQ.Questions.Add(new UserAsk { Number = 2, Text = "Other?", Asked = t0 });
+        var theirsQ = new Conversation { Id = "c3" };
+        theirsQ.Questions.Add(new UserAsk { Number = 1, Text = "Chamber tops?", Asked = t0, Answer = "Exactly as drawn", AnsweredAt = t0.AddMinutes(5), Sent = true });
+        theirsQ.Questions.Add(new UserAsk { Number = 2, Text = "A new question", Asked = t0.AddMinutes(9), Answer = "x" });
+        check("questions (bug 167): a question the other Revit window answered is answered here too and isn't sent again; another question under the same number is left alone",
+            ChatStore.MergeAnswers(mineQ, theirsQ) == 1 && !mineQ.Questions[0].Open && mineQ.Questions[0].Answer == "Exactly as drawn" && mineQ.Questions[0].Sent
+            && mineQ.Questions[1].Open && ChatStore.MergeAnswers(mineQ, theirsQ) == 0, "");
+        var openQ = new List<UserAsk> { new() { Number = 3, Text = "Fill REV?", Asked = t0 }, new() { Number = 4, Text = "Done one", Asked = t0, Answer = "yes" } };
+        var note = AskRules.OpenQuestionsNote("Carry on without waiting for my answers; leave REV as it is", openQ);
+        check("questions (bug 167): the user's own message carries the open questions, so the chat closes the ones it settles; an answer itself doesn't",
+            note.Contains("Q3: Fill REV?") && !note.Contains("Q4") && note.Contains("chat_questions action=close")
+            && AskRules.OpenQuestionsNote("Answered Q3: yes", openQ) == "" && AskRules.OpenQuestionsNote("hello", []) == ""
+            && Read("src/SketchProMax/Chat/ChatPane.cs").Contains("AskRules.OpenQuestionsNote(text, jobs.Questions.Open())")
+            && Read("src/SketchProMax/Chat/ChatPane.Autopilot.cs").Contains("try { PickUpOtherWindow();")
+            && Read("src/SketchProMax/Chat/ChatPane.Questions.cs").Contains("PickUpOtherWindow(); // what the other Revit window answered"), note);
+        var stale = new Conversation { Id = "c4" };
+        stale.Jobs.Add(new ChatJob { Number = 1, Key = "k1", Title = "old copy" });
+        var holder = new Conversation { Id = "c4" };
+        holder.Jobs.Add(new ChatJob { Number = 1, Key = "k1", Title = "done" });
+        holder.Jobs.Add(new ChatJob { Number = 4, Key = "k4", Title = "B4-6 ladders" });
+        var keep = new Conversation { Id = "c4" };
+        keep.Jobs.Add(new ChatJob { Number = 1, Key = "k1", Title = "mine" });
+        ChatStore.MergeNewer(stale, holder, jobsHeldByThem: true);
+        ChatStore.MergeNewer(keep, holder, jobsHeldByThem: false);
+        check("two windows (bug 167): a window that doesn't hold the chat writes the holder's jobs, never its older copy; the holder keeps its own",
+            stale.Jobs.Count == 2 && stale.Jobs[1].Title == "B4-6 ladders" && stale.Jobs[0].Title == "done" && keep.Jobs.Count == 1 && keep.Jobs[0].Title == "mine"
+            && Read("src/SketchProMax/Chat/ChatStore.cs").Contains("MergeNewer(conversation, theirs, jobsHeldByThem: ChatLease.HeldElsewhere(conversation.File));"), "");
     }
 
     private static string Root()
