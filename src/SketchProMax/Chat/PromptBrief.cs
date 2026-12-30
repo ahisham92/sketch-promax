@@ -234,6 +234,8 @@ internal static class PromptBriefs
            submission_format (action=show, berth) gives the sheet set with its tags, schedules, key plan and view titles, and
            submission_format (action=check) lists what is still open; match_drawing_format gives the drawings their look.
            Put both under tools, and say in the brief that the sheets are built to that format and checked with it.
+           "Prepare the submission" runs prepare_submission (action=plan): its fixed stages and its order (one berth first,
+           then the rest) are the plan; put it under tools and ask nothing it covers.
         Follow the user's notes, especially those starting "Brief preference:".
         """;
 
