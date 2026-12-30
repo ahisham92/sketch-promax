@@ -443,7 +443,9 @@ public sealed class DuplicateViewToLocationTool : IRevitTool
         "target point, or onto a plan line. The copy keeps the source view's look direction, depth, crop, scale and " +
         "template; with_detailing (default) also copies its view-specific detailing, and elements that would not " +
         "follow the moved view (generic annotations) are put back in place. Moves the view's marker (viewer), which " +
-        "is what Revit needs; move_copy_rotate on a view id does nothing. Returns the new view.";
+        "is what Revit needs; move_copy_rotate on a view id does nothing. Returns the new view. With more than 120 " +
+        "detailing elements the view is made first and its detailing copied in parts: when detailing.next is set, call " +
+        "copy_view_detailing as it says until nothing is left.";
     public string PropertiesJson => "{" + """
       "view_id": {"type": "integer", "description": "The section / elevation / detail view to duplicate."},
       "mode": {"type": "string", "enum": ["with_detailing", "duplicate"], "description": "with_detailing (default) copies annotation and detailing too; duplicate copies the view only."},
@@ -460,6 +462,12 @@ public sealed class DuplicateViewToLocationTool : IRevitTool
         if (!source.CanViewBeDuplicated(option)) return ToolResult.Error($"'{source.Name}' can't be duplicated that way.");
         var notes = new List<string>();
         var place = ViewRelocation.ReadPlacement(doc, source, args, notes);
+
+        // A view with a lot of detailing (bug 186: a slab reinforcement view, 60-80 s a copy): the view first, then its
+        // detailing a few seconds at a time (copy_view_detailing's parts), each placed at the same spot in the view.
+        if (option == ViewDuplicateOption.WithDetailing && ViewRelocation.Detailing(doc, source) is { } many
+            && DetailingParts.Needed(many.Count))
+            return InParts(doc, source, place, many.Select(e => e.Id).ToList(), args, notes);
 
         // A copied dimension whose references don't show in the moved copy made Revit refuse the whole copy at commit
         // ("One or more dimension references are or have become invalid", five times in one chat): those dimensions are
@@ -494,6 +502,40 @@ public sealed class DuplicateViewToLocationTool : IRevitTool
             source = new { id = source.Id.Value, name = source.Name },
             location = where,
             detailing,
+            notes = notes.Count == 0 ? null : notes,
+        });
+    }
+
+    private static ToolResult InParts(Document doc, View source, ViewRelocation.Placement place, List<ElementId> detailing, ToolArgs args, List<string> notes)
+    {
+        View copy;
+        object where;
+        string name;
+        using (var t = new Transaction(doc, "Sketch ProMax: Duplicate view to location"))
+        {
+            t.Start();
+            copy = (View)doc.GetElement(source.Duplicate(ViewDuplicateOption.Duplicate));
+            doc.Regenerate();
+            if (copy.ViewDirection.DotProduct(source.ViewDirection) < 0.999)
+                notes.Add("Revit flipped the copy's direction on duplication; check it.");
+            where = ViewRelocation.Move(doc, copy, place, notes);
+            name = ViewKit.Finish(doc, copy, args.OptString("name"), null, null);
+            if (t.Commit() != TransactionStatus.Committed)
+                return ToolResult.Error("Revit did not accept the copy, so nothing was changed.");
+        }
+        object parts;
+        try { parts = DetailingParts.Start(doc, source, copy, detailing, Rigid2.Identity, []); }
+        catch (Exception ex) when (ex is InvalidOperationException or Autodesk.Revit.Exceptions.ApplicationException)
+        {
+            parts = new { copied = 0, error = ex.Message, note = $"The view was made without its detailing. Copy it with copy_view_detailing (source_view_id {source.Id.Value}, target_view_id {copy.Id.Value}) once that is fixed." };
+        }
+        return ToolResult.Ok(new
+        {
+            id = copy.Id.Value,
+            name,
+            source = new { id = source.Id.Value, name = source.Name },
+            location = where,
+            detailing = parts,
             notes = notes.Count == 0 ? null : notes,
         });
     }
@@ -551,7 +593,8 @@ public sealed class CopyViewDetailingTool : IRevitTool
         "position relative to each view's origin, right and up), 'model' (same model position; parallel views only), " +
         "or 'points' (best fit from paired points, e.g. the same pile corner picked in both views; reports the fit " +
         "error). Extra offset / rotation in the target view. Revit's own view-to-view mapping is measured with a " +
-        "throw-away probe and corrected, then the result is checked.";
+        "throw-away probe and corrected, then the result is checked. More than 120 elements are copied in parts of a " +
+        "few seconds: when the result has next, call again with the same two views and no element_ids for the rest.";
     public string PropertiesJson => """
     {
       "source_view_id": {"type": "integer"},
@@ -581,6 +624,10 @@ public sealed class CopyViewDetailingTool : IRevitTool
         var notes = new List<string>();
         if (dst.GetPrimaryViewId() != ElementId.InvalidElementId)
             notes.Add($"'{dst.Name}' is a dependent view: what is copied belongs to its primary view and shows in every dependent view whose crop covers it.");
+
+        // The rest of a copy done in parts (bug 186): carries on where the last call stopped.
+        if (args.LongList("element_ids") is not { Count: > 0 } && DetailingParts.Known(src, dst))
+            return ToolResult.Ok(DetailingParts.Continue(doc, src, dst, notes));
 
         // What to copy.
         List<ElementId> ids;
@@ -617,6 +664,47 @@ public sealed class CopyViewDetailingTool : IRevitTool
             desired = desired.Then(new Rigid2(0, RevitHelpers.ToInternal(doc, o[0].GetDouble()), o.GetArrayLength() > 1 ? RevitHelpers.ToInternal(doc, o[1].GetDouble()) : 0));
         }
 
+        // A big set is copied a few seconds at a time, so Revit is free in between (bug 186: three copies of a slab
+        // reinforcement view held Revit 60-80 s each while the user was in the model). The rest waits in DetailingParts.
+        if (DetailingParts.Needed(ids.Count))
+            return ToolResult.Ok(DetailingParts.Start(doc, src, dst, ids, desired, notes));
+
+        var once = CopyOnce(doc, src, dst, fs, ft, ids, desired, notes, box);
+        if (once.Error is not null) return ToolResult.Error(once.Error);
+        var kept = once.Kept;
+        return ToolResult.Ok(new
+        {
+            copied = kept.Count,
+            ids = kept.Take(300).ToList(),
+            idsTruncated = kept.Count > 300 ? true : (bool?)null,
+            droppedByRevit = once.Removed == 0 ? null : new { count = once.Removed, why = once.Failures.Take(20).ToList() },
+            method = once.Method,
+            placement = new
+            {
+                align = args.OptString("align") ?? "view_frame",
+                rotationInTargetDegrees = Math.Round(desired.Angle * 180 / Math.PI, 4),
+                revitWouldHaveRotatedDegrees = Math.Round(once.Mapped.Angle * 180 / Math.PI, 4),
+                correctionDegrees = Math.Round(once.Correction.Angle * 180 / Math.PI, 4),
+                correctionShift = new[] { RevitHelpers.FromInternal(doc, once.Correction.Tx), RevitHelpers.FromInternal(doc, once.Correction.Ty) },
+                pointFit = fit,
+            },
+            centreCheckOffset = once.CentreOff,
+            notes = notes.Count == 0 ? null : notes,
+        });
+    }
+
+    /// <summary>What one copy transaction did; <see cref="Error"/> set when nothing was copied.</summary>
+    internal sealed record Copied(string? Error, List<long> Kept, int Removed, List<string> Failures, string Method,
+        Rigid2 Mapped, Rigid2 Correction, double? CentreOff);
+
+    /// <summary>
+    /// Copies <paramref name="ids"/> from <paramref name="src"/> to <paramref name="dst"/> in one transaction, placed by
+    /// <paramref name="desired"/> (source view coordinates to target view coordinates): measures Revit's own mapping
+    /// with a throw-away probe, corrects it, and checks the centre when <paramref name="box"/> is given.
+    /// </summary>
+    internal static Copied CopyOnce(Document doc, View src, View dst, ViewFrame fs, ViewFrame ft, List<ElementId> ids,
+        Rigid2 desired, List<string> notes, BoundingBoxXYZ? box)
+    {
         var removed = new HashSet<ElementId>();
         var failures = new List<string>();
         var copies = new HashSet<ElementId>();
@@ -637,7 +725,7 @@ public sealed class CopyViewDetailingTool : IRevitTool
         if (crossS * crossA < 0 || mapped.Rms([s0, s1, s2], [a0, a1, a2]) > ViewRelocation.Tolerance)
         {
             t.RollBack();
-            return ToolResult.Error("Revit maps these two views onto each other with a mirror or a scale, which a rigid correction can't undo. Copy with run_revit_code or by hand.");
+            return Fail("Revit maps these two views onto each other with a mirror or a scale, which a rigid correction can't undo. Copy with run_revit_code or by hand.");
         }
 
         // 2. The correction that turns Revit's mapping into the wanted one, in the target frame.
@@ -667,7 +755,7 @@ public sealed class CopyViewDetailingTool : IRevitTool
         catch (Autodesk.Revit.Exceptions.ApplicationException ex)
         {
             t.RollBack();
-            return ToolResult.Error($"Revit refused the copy: {ex.Message}");
+            return Fail($"Revit refused the copy: {ex.Message}");
         }
         foreach (var id in made) copies.Add(id);
         if (moveAfter && made.Count > 0)
@@ -697,27 +785,11 @@ public sealed class CopyViewDetailingTool : IRevitTool
 
         var status = t.Commit();
         if (status != TransactionStatus.Committed)
-            return ToolResult.Error("Revit rolled the copy back: " + (failures.Count > 0 ? string.Join("; ", failures) : status.ToString()));
+            return Fail("Revit rolled the copy back: " + (failures.Count > 0 ? string.Join("; ", failures) : status.ToString()));
         var kept = made.Where(i => !removed.Contains(i) && doc.GetElement(i) != null).Select(i => i.Value).ToList();
-        return ToolResult.Ok(new
-        {
-            copied = kept.Count,
-            ids = kept.Take(300).ToList(),
-            idsTruncated = kept.Count > 300 ? true : (bool?)null,
-            droppedByRevit = removed.Count == 0 ? null : new { count = removed.Count, why = failures.Take(20).ToList() },
-            method,
-            placement = new
-            {
-                align = args.OptString("align") ?? "view_frame",
-                rotationInTargetDegrees = Math.Round(desired.Angle * 180 / Math.PI, 4),
-                revitWouldHaveRotatedDegrees = Math.Round(mapped.Angle * 180 / Math.PI, 4),
-                correctionDegrees = Math.Round(correction.Angle * 180 / Math.PI, 4),
-                correctionShift = new[] { RevitHelpers.FromInternal(doc, correction.Tx), RevitHelpers.FromInternal(doc, correction.Ty) },
-                pointFit = fit,
-            },
-            centreCheckOffset = centreOff,
-            notes = notes.Count == 0 ? null : notes,
-        });
+        return new Copied(null, kept, removed.Count, failures, method, mapped, correction, centreOff);
+
+        Copied Fail(string why) => new(why, [], 0, failures, "", Rigid2.Identity, Rigid2.Identity, null);
     }
 
     /// <summary>The wanted map from source view coordinates to target view coordinates.</summary>
@@ -827,5 +899,121 @@ public sealed class CopyViewDetailingTool : IRevitTool
             }
             return resolved ? FailureProcessingResult.ProceedWithCommit : FailureProcessingResult.Continue;
         }
+    }
+}
+
+/// <summary>
+/// A big detailing copy done in parts (<see cref="DetailingPartsMath"/>, bug 186): each call copies whole groups for a
+/// few seconds and keeps the rest here, keyed by source and target view, for the next call. Revit's thread only.
+/// </summary>
+internal static class DetailingParts
+{
+    private sealed class Pending
+    {
+        public required Queue<List<long>> Groups;
+        public required Rigid2 Desired;
+        public DateTime At = DateTime.UtcNow;
+        public int Copied, Dropped;
+        public readonly List<string> Refused = [];
+        public bool Done => Groups.Count == 0;
+        public int Left => Groups.Sum(g => g.Count);
+    }
+
+    private static readonly Dictionary<(long Src, long Dst), Pending> Parts = [];
+
+    public static bool Needed(int count) => DetailingPartsMath.Needed(count);
+
+    /// <summary>True when a copy from <paramref name="src"/> to <paramref name="dst"/> was done in parts lately (finished or not).</summary>
+    public static bool Known(View src, View dst)
+    {
+        Forget();
+        return Parts.ContainsKey((src.Id.Value, dst.Id.Value));
+    }
+
+    public static object Start(Document doc, View src, View dst, List<ElementId> ids, Rigid2 desired, List<string> notes)
+    {
+        var index = new Dictionary<long, int>();
+        for (var i = 0; i < ids.Count; i++) index[ids[i].Value] = i;
+        var links = new List<(int, int)>();
+        for (var i = 0; i < ids.Count; i++)
+        {
+            try
+            {
+                switch (doc.GetElement(ids[i]))
+                {
+                    case Dimension d:
+                        foreach (Reference r in d.References)
+                            if (index.TryGetValue(r.ElementId.Value, out var j)) links.Add((i, j));
+                        break;
+                    case IndependentTag tag:
+                        foreach (var id in tag.GetTaggedLocalElementIds())
+                            if (index.TryGetValue(id.Value, out var j)) links.Add((i, j));
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException) { /* no references to keep */ }
+        }
+        var groups = DetailingPartsMath.Groups(ids.Count, links).Select(g => g.Select(i => ids[i].Value).ToList());
+        var p = new Pending { Groups = new Queue<List<long>>(groups), Desired = desired };
+        Forget();
+        Parts[(src.Id.Value, dst.Id.Value)] = p;
+        notes.Add($"{ids.Count} elements: copied in parts of a few seconds, so Revit stays free between the calls.");
+        return Run(doc, src, dst, p, notes);
+    }
+
+    public static object Continue(Document doc, View src, View dst, List<string> notes)
+    {
+        var p = Parts[(src.Id.Value, dst.Id.Value)];
+        if (p.Done)
+            return new { copied = 0, copiedSoFar = p.Copied, left = 0, note = "All of this view's detailing was copied already; nothing was copied again. To copy some of it again, give element_ids." };
+        return Run(doc, src, dst, p, notes);
+    }
+
+    private static object Run(Document doc, View src, View dst, Pending p, List<string> notes)
+    {
+        var fs = ViewFrame.Of(src);
+        var ft = ViewFrame.Of(dst);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        int copiedNow = 0, size = DetailingPartsMath.FirstPart, lastCount = 0;
+        var lastTook = TimeSpan.Zero;
+        while (!p.Done && (copiedNow == 0 && lastCount == 0 || clock.Elapsed + lastTook < DetailingPartsMath.CallBudget))
+        {
+            if (Bridge.Jobs.CancelRequested) break;
+            // Whole groups up to the part size, by position in the pending queue.
+            var part = new List<long>();
+            while (p.Groups.Count > 0 && (part.Count == 0 || part.Count + p.Groups.Peek().Count <= size)) part.AddRange(p.Groups.Dequeue());
+            var ids = part.Select(i => new ElementId(i)).Where(i => doc.GetElement(i) is { } e && e.OwnerViewId == src.Id).ToList();
+            if (ids.Count == 0) continue;
+            var started = clock.Elapsed;
+            var once = CopyViewDetailingTool.CopyOnce(doc, src, dst, fs, ft, ids, p.Desired, notes, null);
+            lastTook = clock.Elapsed - started;
+            lastCount = ids.Count;
+            size = DetailingPartsMath.NextPart(lastCount, lastTook);
+            if (once.Error is not null)
+            {
+                if (p.Refused.Count < 20) p.Refused.Add($"{ids.Count} element(s) not copied: {once.Error}");
+                continue;
+            }
+            copiedNow += once.Kept.Count;
+            p.Copied += once.Kept.Count;
+            p.Dropped += once.Removed;
+            foreach (var f in once.Failures) if (p.Refused.Count < 20 && !p.Refused.Contains(f)) p.Refused.Add(f);
+        }
+        p.At = DateTime.UtcNow;
+        return new
+        {
+            copied = copiedNow,
+            copiedSoFar = p.Copied,
+            left = p.Left,
+            droppedByRevit = p.Dropped == 0 ? (int?)null : p.Dropped,
+            refused = p.Refused.Count == 0 ? null : p.Refused,
+            next = p.Done ? null : DetailingPartsMath.Next(p.Left, src.Id.Value, dst.Id.Value),
+            notes = notes.Count == 0 ? null : notes,
+        };
+    }
+
+    private static void Forget()
+    {
+        foreach (var k in Parts.Where(kv => DateTime.UtcNow - kv.Value.At > DetailingPartsMath.KeepFor).Select(kv => kv.Key).ToList()) Parts.Remove(k);
     }
 }

@@ -480,6 +480,9 @@ public sealed class BridgeServer
         // The chat task's Pause, Skip step and Stop between steps: a pause waits here, off Revit's thread, so Revit stays free.
         if (task && JobControl.Current is { } control && await BeforeStep(control, tool.Name, ct).ConfigureAwait(false) is { } early) return early;
 
+        // Code is compiled here, off Revit's thread, before the call asks for its turn (bug 186): Revit then only runs it.
+        await PrecompileAsync(tool, args).ConfigureAwait(false);
+
         // Auto sync (Settings > Chat, Revit.AutoSync): while the model is synchronized every call waits, and a model that
         // reached the set number of changes is synchronized before the next change; then the work carries on.
         string? synced = null;
@@ -784,6 +787,40 @@ public sealed class BridgeServer
         catch (OperationCanceledException) { }
     }
 
+    /// <summary>Compiles a code call's snippet (or a learned tool's) into the shared cache, off Revit's thread. Never throws.</summary>
+    private static async Task PrecompileAsync(IRevitTool tool, IReadOnlyDictionary<string, JsonElement> args)
+    {
+        string? code = tool is LearnedTool learned ? learned.Code
+            : tool.Name is "run_revit_code" or "run_revit_query_code" && args.TryGetValue("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(code)) return;
+        try { await Task.Run(() => ScriptCompiler.Compile(code!)).ConfigureAwait(false); }
+        catch (Exception) { /* compiled again on Revit's thread, which reports the errors */ }
+    }
+
+    private static async Task HeavyWaitAsync(string jobKey, string tool, CancellationToken ct)
+    {
+        var started = DateTime.UtcNow;
+        var shown = false;
+        try
+        {
+            while (Revit.GiveWayMath.HeavyWaits(Revit.GiveWay.On, Revit.GiveWay.UsedWithin(Revit.GiveWayMath.QuietMinute), DateTime.UtcNow - started))
+            {
+                if (!shown) { shown = true; Chat.ChatJobs.SetActivity(jobKey, Chat.JobBoard.GivingWay); }
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (shown)
+            {
+                Chat.ChatJobs.SetActivity(jobKey, "");
+                var waited = (int)(DateTime.UtcNow - started).TotalSeconds;
+                if (waited >= 5) ActivityLog.Note("gave_way", $"{tool} waited {waited} s for a minute in which the user didn't use Revit");
+            }
+        }
+    }
+
     /// <summary>The longest a parallel job's call waits for its turn and for Revit (its session allows longer: ClaudeCli.JobStart).</summary>
     internal static readonly TimeSpan TurnWait = TimeSpan.FromMinutes(30);
 
@@ -801,6 +838,9 @@ public sealed class BridgeServer
     /// </summary>
     private async Task<(Job? Job, JobTurns.Ticket? Turn)> TakeTurnAsync(string jobKey, IRevitTool tool, CancellationToken ct)
     {
+        // A link reload or a save holds Revit 20-90 s and can't be cut short (bug 186): it waits for a minute in which
+        // the user doesn't use this Revit, at most GiveWayMath.HeavyCeiling. Before the line, so other changes go on.
+        if (Revit.GiveWayMath.Heavy(tool.Name)) await HeavyWaitAsync(jobKey, tool.Name, ct).ConfigureAwait(false);
         var turns = JobTurns.Shared;
         var ticket = tool.ModifiesModel ? turns.Enter(jobKey, tool.Name) : null;
         Interlocked.Increment(ref _jobsWaiting);

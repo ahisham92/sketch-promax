@@ -349,9 +349,20 @@ public sealed class RunRevitQueryCodeTool : RevitCodeToolBase
     public override ToolResult Execute(UIApplication app, ToolArgs args)
     {
         if (WithKept(args, out var error) is not { } a) return ToolResult.Error(error!);
-        return Counted(app, RunScript(app, a.String("code"), a.String("description"), false, new Dictionary<string, object?>(), a.OptBool("own_transactions"),
+        var code = a.String("code");
+        // The same read on an unchanged model: answered from its last run, so Revit isn't held again (bug 186).
+        var doc = app.ActiveUIDocument?.Document;
+        string? KeyNow() => doc is not null && ReadReuseMath.Keepable(code) && Revit.ChangeTracker.Version(doc) is { } v
+            ? ReadReuseMath.Key(doc.PathName + "|" + doc.Title, v, code) : null;
+        var key = KeyNow();
+        if (key is not null && Reuse.Find(key, DateTime.UtcNow) is { } kept) return new ToolResult(ReadReuseMath.Note + kept);
+        var result = Counted(app, RunScript(app, code, a.String("description"), false, new Dictionary<string, object?>(), a.OptBool("own_transactions"),
             CapSeconds), a);
+        if (key is not null && !result.IsError && result.PngImage is null && KeyNow() is { } after) Reuse.Keep(key, after, result.Text, DateTime.UtcNow);
+        return result;
     }
+
+    internal static readonly ReadReuseMath Reuse = new();
 }
 
 public sealed class RunRevitCodeTool : RevitCodeToolBase
@@ -401,7 +412,15 @@ internal static class ScriptCompiler
     /// errors reported are those of the snippet as written). <paramref name="cancel"/> and <paramref name="reason"/>
     /// replace the running job's stop request (the field test's probe); such a compile isn't cached.
     /// </summary>
+    private static readonly object Gate = new();
+
+    /// <summary>One compile at a time: a call compiled ahead off Revit's thread (BridgeServer) and the same call on Revit's thread share the result.</summary>
     internal static (Script? Run, string Errors) Compile(string code, Func<bool>? cancel, Func<string?>? reason)
+    {
+        lock (Gate) return CompileLocked(code, cancel, reason);
+    }
+
+    private static (Script? Run, string Errors) CompileLocked(string code, Func<bool>? cancel, Func<string?>? reason)
     {
         var shared = cancel is null;
         if (shared && Cache.TryGetValue(code, out var cached)) return (cached.Run, "");

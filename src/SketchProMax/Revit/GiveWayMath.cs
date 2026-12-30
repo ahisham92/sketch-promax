@@ -26,6 +26,22 @@ internal static class GiveWayMath
     /// <summary>A job's batch keeps at least this much work before it leaves the rest while <see cref="Holding"/>.</summary>
     public static readonly TimeSpan BatchGrace = TimeSpan.FromSeconds(1);
 
+    /// <summary>Heavy work that can't be cut short (sync, link reload, a job's save) waits for this long without input (bug 186).</summary>
+    public static readonly TimeSpan QuietMinute = TimeSpan.FromMinutes(1);
+
+    /// <summary>The longest a job's link reload or save waits for <see cref="QuietMinute"/>; then it runs at the next pause.</summary>
+    public static readonly TimeSpan HeavyCeiling = TimeSpan.FromMinutes(10);
+
+    /// <summary>Tools a parallel job runs that hold Revit for long and can't be split: they wait for <see cref="QuietMinute"/>.</summary>
+    public static bool Heavy(string tool) => tool is "reload_links" or "save_model";
+
+    /// <summary>The user used this Revit (front window, mouse or keyboard) within <paramref name="span"/>.</summary>
+    public static bool UsedWithin(bool? revitInFront, TimeSpan sinceInput, TimeSpan span) =>
+        revitInFront == true && sinceInput >= TimeSpan.Zero && sinceInput < span;
+
+    /// <summary>A heavy step that has waited <paramref name="waited"/> still waits for a quiet minute.</summary>
+    public static bool HeavyWaits(bool on, bool usedLately, TimeSpan waited) => on && usedLately && waited < HeavyCeiling;
+
     /// <summary>How often a running code step looks for the user.</summary>
     public const int LookMs = 500;
 
@@ -45,9 +61,12 @@ internal static class GiveWayMath
     public static bool TouchedDuring(bool? revitInFront, TimeSpan sinceInput, TimeSpan ran) =>
         revitInFront == true && sinceInput >= TimeSpan.Zero && sinceInput < ran;
 
-    /// <summary>True when a job's code step should stop: it has held Revit <see cref="MaxHold"/> and the user touched Revit meanwhile.</summary>
+    /// <summary>
+    /// True when a job's code step should stop: it has held Revit <see cref="MaxHold"/> and the user used Revit during
+    /// it or in the <see cref="QuietMinute"/> before it began (bug 186: steps of 11-21 s froze the model under their hand).
+    /// </summary>
     public static bool StopStep(bool on, bool? revitInFront, TimeSpan sinceInput, TimeSpan ran) =>
-        on && ran >= MaxHold && TouchedDuring(revitInFront, sinceInput, ran);
+        on && ran >= MaxHold && UsedWithin(revitInFront, sinceInput, ran + QuietMinute);
 
     /// <summary>True when a job's batch should leave its remaining items for its next step (the items done stay done).</summary>
     public static bool LeaveRest(bool on, bool holding, bool? revitInFront, TimeSpan sinceInput, TimeSpan ran) =>

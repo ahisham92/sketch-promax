@@ -35,6 +35,7 @@ internal sealed class AutoSyncRule
         public readonly HashSet<long> Ids = [];
         public int Extra;
         public bool Shared;
+        public DateTime? First;
         public int Count => Ids.Count + Extra;
     }
 
@@ -74,11 +75,26 @@ internal sealed class AutoSyncRule
         {
             if (!_models.TryGetValue(model, out var m)) _models[model] = m = new Model();
             m.Shared = shared;
+            var before = m.Count;
             foreach (var id in ids)
                 if (m.Ids.Count < IdCap) m.Ids.Add(id);
                 else if (!m.Ids.Contains(id)) m.Extra++;
+            if (before == 0 && m.Count > 0) m.First ??= DateTime.Now;
         }
     }
+
+    /// <summary>A sync waits while the user has used that Revit in the last minute (bug 186: a 37 s sync froze the model
+    /// under their hand), but never once the oldest unsynced change is this old: work isn't left unsynchronized longer.</summary>
+    public static readonly TimeSpan UserCeiling = TimeSpan.FromMinutes(30);
+
+    /// <summary>How long the oldest change Sketch ProMax counted in <paramref name="model"/> has waited for a sync.</summary>
+    public TimeSpan Oldest(string model, DateTime now)
+    {
+        lock (_gate) return _models.TryGetValue(model, out var m) && m.First is { } f && m.Count > 0 ? now - f : TimeSpan.Zero;
+    }
+
+    /// <summary>True when a due sync should wait for the user: they used this Revit lately and the work is under <see cref="UserCeiling"/> old.</summary>
+    public static bool WaitsForUser(bool userRecent, TimeSpan oldest) => userRecent && oldest < UserCeiling;
 
     /// <summary>The model was synchronized (or closed): its count starts again, and the next sync waits for the gap.</summary>
     public void Synced(string model, DateTime? at = null)
