@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 
 namespace SketchProMax.Tools;
@@ -163,17 +164,57 @@ public sealed class LearnedTool : IRevitTool
         if (!LearnedTools.IsApproved(Code) && !Bridge.BridgeServer.Approve(this, args.Raw))
             return ToolResult.Error($"The user did not approve running the learned tool '{Name}'. Ask them how to proceed.");
         var values = args.Raw.ToDictionary(p => p.Key, p => LearnedTools.Plain(p.Value));
+        // The same saved read with the same inputs on an unchanged model: its last answer, so Revit isn't held again (bug 201).
+        var doc = app.ActiveUIDocument?.Document;
+        var reads = !ModifiesModel && doc is not null && ReadReuseMath.KeepableSaved(Code);
+        var who = reads ? "saved:" + ReadReuseMath.Key(doc!.Title, 0, Name + "\n" + Code + "\n" + System.Text.Json.JsonSerializer.Serialize(args.Raw.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value.GetRawText()))) : "";
+        string? KeyNow() => reads && Revit.ChangeTracker.Version(doc!) is { } v ? who + "|" + v : null;
+        var key = KeyNow();
+        if (key is not null && Kept.Find(key, DateTime.UtcNow) is { } kept)
+        {
+            ActivityLog.Note("saved_check_reused", $"{Name}: the model hasn't changed since its last run");
+            return new ToolResult(ReadReuseMath.SavedNote + kept);
+        }
+        var since = reads ? Revit.ChangeTracker.TakeFor(doc!, who) : null;
         // The same time cap as run_revit_code, so a saved tool can't keep Revit frozen either; one that only reads takes a
         // job's shorter read cap like run_revit_query_code (bug 200).
         var result = RevitCodeToolBase.RunScript(app, Code, Name.Replace('_', ' '), ModifiesModel, values, OwnTransactions,
             ModifiesModel ? RevitCodeToolBase.CapSeconds : RunRevitQueryCodeTool.ReadCap());
         if (!result.IsError) CountUse();
-        else result = result with
+        if (key is not null && !result.IsError && result.PngImage is null && !TimedOutCode.IsStopped(result.Text) && KeyNow() == key)
+        {
+            Kept.Keep(key, key, result.Text, DateTime.UtcNow);
+            Watched(doc!, who);
+            if (since is not null) result = result with { Text = result.Text + ReadReuseMath.ChangedSince(since.Since, since.Changed, since.Deleted) };
+        }
+        if (result.IsError) result = result with
         {
             Text = result.Text + $"\nThis is the learned tool '{Name}'. Fix it: write corrected code with run_revit_code, " +
                    "and once it works, save it again with save_as_tool under the same name.",
         };
         return result;
+    }
+
+    /// <summary>Saved checks' last answers (bug 201).</summary>
+    internal static readonly ReadReuseMath Kept = new();
+
+    private static readonly List<(Document Doc, string Who)> WatchedChecks = [];
+
+    /// <summary>Changes are kept for this check from now on (the 20 last checks run; older ones let go).</summary>
+    private static void Watched(Document doc, string who)
+    {
+        lock (WatchedChecks)
+        {
+            WatchedChecks.RemoveAll(w => w.Who == who);
+            WatchedChecks.Add((doc, who));
+            Revit.ChangeTracker.Watch(doc, who);
+            while (WatchedChecks.Count > 20)
+            {
+                var (d, w) = WatchedChecks[0];
+                WatchedChecks.RemoveAt(0);
+                Revit.ChangeTracker.Unwatch(d, w);
+            }
+        }
     }
 
     private void CountUse()
