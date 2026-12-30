@@ -243,6 +243,40 @@ internal static class JobChecksTests
         check("routines: the history line says so", Routines.Line(run).Contains("caught up") && Routines.Line(run).Contains("Running"), Routines.Line(run));
         var list = new List<Routine> { routine };
         check("routines: the run's end is kept", Routines.Ended(list, "r1", "c2", 1, JobBoard.Done, "3 warnings found.", now) && run.State == JobBoard.Done && run.Summary == "3 warnings found.", "");
+        // A routine that keeps failing turns itself off; problems that aren't its own don't count.
+        var flaky = new Routine { Id = "f1", Name = "Nightly audit", Time = "02:00", Created = new DateTime(2026, 10, 1) };
+        var flakyList = new List<Routine> { flaky };
+        var flakyNow = new DateTime(2026, 12, 1, 2, 0, 0);
+        int nextJob = 10;
+        Routine? FlakyRun(string state, string said)
+        {
+            var job = nextJob++;
+            Routines.Started(flaky, flakyNow.AddDays(job), now, flakyNow.AddDays(job), "cf", "Routine · Nightly audit", job, "Quay");
+            Routines.Ended(flakyList, "f1", "cf", job, state, said, now, out var off);
+            return off;
+        }
+        FlakyRun(JobBoard.Failed, "The tool check_model threw: object reference not set. Send it a message to try again.");
+        FlakyRun(JobBoard.Failed, "The tool check_model threw again. Send it a message to try again.");
+        check("routines: two own failures leave it on", flaky.On && flaky.Failures == 2, flaky.Failures.ToString());
+        check("routines: the network doesn't count", FlakyRun(JobBoard.Failed, SignInHealth.JobNetBlocked("Failed to authenticate. API Error: 403 Web Page Blocked")) is null
+            && flaky.On && flaky.Failures == 2 && flaky.Runs[0].NotItsFault && Routines.Line(flaky.Runs[0]).Contains("not counted"), Routines.Line(flaky.Runs[0]));
+        check("routines: the sign-in, the plan's limit, Revit closed don't count",
+            FlakyRun(JobBoard.Failed, "Your sign-in expired. Press Sign in again in the chat, then send this job a message to carry on.") is null
+            && FlakyRun(JobBoard.Failed, "Your plan's usage limit is reached: limit reached. Send it a message to carry on when the limit resets.") is null
+            && FlakyRun(JobBoard.Failed, "Revit closed while this chat worked in the background, so it stopped here.") is null
+            && FlakyRun(JobBoard.Stopped, "Paused at its budget.") is null && flaky.On && flaky.Failures == 2, flaky.Failures.ToString());
+        var turnedOff = FlakyRun(JobBoard.Failed, "It stopped unexpectedly. Send it a message to try again.");
+        check("routines: the third own failure in a row turns it off and says why", turnedOff == flaky && !flaky.On && flaky.TurnedOff.Contains("3 runs")
+            && Routines.TurnedOffNote(flaky).Contains("turned itself off") && Routines.TurnedOffNote(flaky).Contains("switch it On again") && Routines.Due(flaky, flakyNow.AddDays(60)) is null,
+            Routines.TurnedOffNote(flaky));
+        Routines.Ended(flakyList, "f1", "cf", nextJob - 1, JobBoard.Failed, "It stopped unexpectedly.", now, out var again);
+        check("routines: a run that ends twice is counted once", again is null && flaky.Failures == 3, flaky.Failures.ToString());
+        Routines.SwitchedOn(flaky);
+        check("routines: switched On again starts a clean count", flaky.On && flaky.Failures == 0 && flaky.TurnedOff.Length == 0, "");
+        FlakyRun(JobBoard.Failed, "A tool threw.");
+        FlakyRun(JobBoard.Failed, "A tool threw.");
+        FlakyRun(JobBoard.Done, "No warnings.");
+        check("routines: a run that is done starts the count again", flaky.On && flaky.Failures == 0, flaky.Failures.ToString());
         check("routines: a new routine doesn't run for times before it existed", Routines.Due(new Routine { Time = "02:00", Created = monday }, monday.AddHours(1)) is null, "");
         var weekdays = new Routine { Time = "02:00", Days = [1, 2, 3, 4, 5], Created = new DateTime(2026, 10, 1) };
         check("routines: weekdays skip the weekend", Routines.Due(weekdays, new DateTime(2026, 11, 1, 12, 0, 0)) == new DateTime(2026, 10, 30, 2, 0, 0), ""); // Sunday: Friday's

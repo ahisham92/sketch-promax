@@ -116,13 +116,16 @@ internal sealed class RoutinesWindow : Window
         var top = new DockPanel();
         var on = new CheckBox { IsChecked = routine.On, Content = "On", VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(on, routine.Name + " on");
-        on.Click += (_, _) => Change(routine.Id, r => r.On = on.IsChecked == true);
+        on.Click += (_, _) => Change(routine.Id, r => { if (on.IsChecked == true) Routines.SwitchedOn(r); else r.On = false; });
         DockPanel.SetDock(on, Dock.Right);
         top.Children.Add(on);
         top.Children.Add(Brand.Text(routine.Name, bold: true, size: 13));
         stack.Children.Add(top);
         var next = routine.On && Routines.Next(routine, DateTime.Now) is { } at ? " · next " + at.ToString("ddd d MMM HH:mm", CultureInfo.CurrentCulture) : routine.On ? "" : " · off";
         stack.Children.Add(Brand.Text(Routines.Schedule(routine) + next, Brand.K.Muted, size: 12));
+        if (!routine.On && routine.TurnedOff.Length > 0)
+            stack.Children.Add(Brand.Text("Turned itself off " + routine.TurnedOffAt.ToLocalTime().ToString("ddd d MMM HH:mm", CultureInfo.CurrentCulture) + ". " +
+                routine.TurnedOff + " Fix the cause, then tick On.", Brand.K.DangerText, size: 12));
         var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var run = Brand.Button("Run now");
         run.Margin = new Thickness(0, 0, 8, 0);
