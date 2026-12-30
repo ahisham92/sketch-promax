@@ -98,9 +98,23 @@ internal static class LearnedTools
     /// <summary>The saved tools as far as matching a task to them goes; none on any trouble.</summary>
     public static List<WorkedCode.ReadyTool> Ready()
     {
-        try { return All().Select(t => new WorkedCode.ReadyTool(t.Name, t.Summary, t.Uses)).ToList(); }
+        try { return All().Select(t => new WorkedCode.ReadyTool(t.Name, t.Summary, t.Uses, t.Saved, InputsOf(t.PropertiesJson))).ToList(); }
         catch (Exception) { return []; }
     }
+
+    /// <summary>The names of a saved tool's inputs, comma-separated (bug 191); "" when it has none or they can't be read.</summary>
+    public static string InputsOf(string propertiesJson)
+    {
+        try
+        {
+            using var props = JsonDocument.Parse(string.IsNullOrWhiteSpace(propertiesJson) ? "{}" : propertiesJson);
+            return props.RootElement.ValueKind == JsonValueKind.Object ? string.Join(", ", props.RootElement.EnumerateObject().Select(p => p.Name)) : "";
+        }
+        catch (JsonException) { return ""; }
+    }
+
+    /// <summary>What a code call's answer ends with when a ready-made tool does that work (bug 191); "" when none.</summary>
+    public static string PointerFor(string description) => WorkedCode.ToolPointer(Ready(), description);
 
     /// <summary>The ready-made tools and kept code that do what <paramref name="what"/> says (bug 129); "" when none.</summary>
     public static string ExistingFor(string what) => WorkedCode.JobHintFor(what, Ready());
