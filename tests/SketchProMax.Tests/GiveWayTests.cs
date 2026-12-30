@@ -21,8 +21,9 @@ internal static class GiveWayTests
 
         check("give way: a step under 10 s is never stopped", !GiveWayMath.StopStep(true, true, s(0.5), s(9)), "");
         check("give way: a step the user waited 10 s on stops", GiveWayMath.StopStep(true, true, s(0.5), s(10.5)), "");
-        check("give way: input from before the step started doesn't stop it", !GiveWayMath.StopStep(true, true, s(15), s(12)), "");
-        check("give way: a long step with nobody at Revit carries on", !GiveWayMath.StopStep(true, true, s(90), s(60)), "");
+        check("give way: input in the minute before the step started stops it too", GiveWayMath.StopStep(true, true, s(15), s(12)), "");
+        check("give way: input over a minute before the step started doesn't stop it", !GiveWayMath.StopStep(true, true, s(80), s(12)), "");
+        check("give way: a long step with nobody at Revit carries on", !GiveWayMath.StopStep(true, true, s(200), s(60)), "");
         check("give way: a long step with Revit not in front carries on", !GiveWayMath.StopStep(true, false, s(0.5), s(30)), "");
 
         check("give way: a batch keeps going while the user only looks around", !GiveWayMath.LeaveRest(true, false, true, s(0.3), s(5)), "");

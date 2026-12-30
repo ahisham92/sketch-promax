@@ -134,7 +134,13 @@ internal static class AutoSync
     }
 
     /// <summary>True when the model Claude works on may be due (checked again on Revit's thread before anything is done).</summary>
-    public static bool MaybeDue() => DateTime.UtcNow >= _retryAt && _active is { } model && Rule.Due(model, Task, DateTime.Now);
+    public static bool MaybeDue() => DateTime.UtcNow >= _retryAt && _active is { } model && Rule.Due(model, Task, DateTime.Now) && !ForUser(model);
+
+    /// <summary>
+    /// A due sync waits while the user has used this Revit in the last minute, up to AutoSyncRule.UserCeiling from the
+    /// oldest unsynced change (bug 186). The work carries on meanwhile; the sync runs at the first quiet minute.
+    /// </summary>
+    private static bool ForUser(string model) => AutoSyncRule.WaitsForUser(GiveWay.UsedWithin(GiveWayMath.QuietMinute), Rule.Oldest(model, DateTime.Now));
 
     /// <summary>For the auto_sync tool: the rule as it stands for the model Claude works on.</summary>
     public static string Describe() => Rule.Describe(_active, Task, DateTime.Now);
@@ -190,6 +196,8 @@ internal static class AutoSync
         string text;
         switch (Rule.BeforeBigStep(Key(doc), Task, DateTime.Now))
         {
+            case AutoSyncRule.BeforeBig.Sync when ForUser(Key(doc)):
+                return null;
             case AutoSyncRule.BeforeBig.Sync:
                 if (DateTime.UtcNow < _retryAt) return null;
                 text = Sync(doc, keepBorrowed: true) + $" (before {what})";
@@ -236,7 +244,7 @@ internal static class AutoSync
     internal static void ResetForTest() { _retryAt = default; _failures = 0; }
 
     private static bool Due(Document doc) =>
-        DateTime.UtcNow >= _retryAt && Shared(doc) && !doc.IsModifiable && !doc.IsReadOnly && Rule.Due(Key(doc), Task, DateTime.Now);
+        DateTime.UtcNow >= _retryAt && Shared(doc) && !doc.IsModifiable && !doc.IsReadOnly && Rule.Due(Key(doc), Task, DateTime.Now) && !ForUser(Key(doc));
 
     private static string Sync(Document doc, bool keepBorrowed)
     {

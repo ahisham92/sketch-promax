@@ -80,6 +80,13 @@ internal static class GiveWay
         catch (Exception) { return false; }
     }
 
+    /// <summary>The user used this Revit within <paramref name="span"/> (any thread; false when the setting is off).</summary>
+    public static bool UsedWithin(TimeSpan span)
+    {
+        try { return On && GiveWayMath.UsedWithin(SwitchGate.RevitInFront(), SwitchGate.SinceInput(), span); }
+        catch (Exception) { return false; }
+    }
+
     /// <summary>
     /// Off Revit's thread, between the steps of a read that goes on in steps (issue check, format check): waits while the
     /// user works in Revit, so those steps don't run back to back under their hand. Ends early when <paramref name="stopping"/>
