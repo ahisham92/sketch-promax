@@ -150,6 +150,9 @@ public sealed class JoinElementsTool : IRevitTool
                 skippedNever = skippedNever > 0 ? skippedNever : (int?)null,
             });
 
+        // A big batch keeps the work so far first (bug 173): synchronized, or the local copy saved inside the 15-minute gap.
+        if (pairs.Count >= AutoSyncRule.BigBatch) AutoSync.BeforeBigStep(doc, $"{pairs.Count} {(action == "join" ? "joins" : "unjoins")}");
+
         // ---- Join or unjoin, one pair per step; then the refused joins once more the other way round.
         // Each call holds Revit (and the chat window, which Revit draws) for about Budget at most: the rest waits for the next call.
         var first = ItemBatch.Run(doc, action == "join" ? "Join elements" : "Unjoin elements", pairs, label,

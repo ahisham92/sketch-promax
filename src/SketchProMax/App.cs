@@ -231,6 +231,8 @@ public sealed class App : IExternalApplication
         {
             // A Revit that closed by itself mid-call left that call behind: the log says which, with its arguments.
             RunningCall.Version = Updater.CurrentText;
+            // Its journal: the next start reads when Revit hit its own error, so a call that started after it isn't blamed (bug 173).
+            RunningCall.Journal = FreezeWatch.Journal;
             RunningCall.Enabled = true;
             _ = Task.Run(() => { foreach (var line in RunningCall.Recover()) ActivityLog.Note("revit_closed_during", line); });
             // The core before this one (an update in this same Revit) had the Lifeline window open: it opens again here.

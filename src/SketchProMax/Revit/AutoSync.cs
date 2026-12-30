@@ -177,6 +177,42 @@ internal static class AutoSync
         return what;
     }
 
+    /// <summary>
+    /// Before a big batch (<paramref name="what"/>, e.g. "80 joins") inside a call, with no transaction open: the work so far
+    /// is kept, so a Revit that closes during the batch costs less (bug 173). Synchronizes when the 15-minute gap has passed
+    /// or a lot is unsaved, else saves the local copy (AutoSyncRule.BeforeBigStep). Null when nothing was done; else what was
+    /// done, also added to the call's result. Never throws: a sync or save that fails only says so.
+    /// </summary>
+    public static string? BeforeBigStep(Document doc, string what)
+    {
+        if (!InCall || doc.IsModifiable || doc.IsReadOnly || !Shared(doc)) return null;
+        var count = Rule.Count(Key(doc));
+        string text;
+        switch (Rule.BeforeBigStep(Key(doc), Task, DateTime.Now))
+        {
+            case AutoSyncRule.BeforeBig.Sync:
+                if (DateTime.UtcNow < _retryAt) return null;
+                text = Sync(doc, keepBorrowed: true) + $" (before {what})";
+                break;
+            case AutoSyncRule.BeforeBig.Save:
+                try
+                {
+                    PositionPrompt.During(() => { doc.Save(); return 0; }, out var asked);
+                    text = $"Saved the local copy of \"{doc.Title}\" before {what} ({count} changes since the last sync, which was under 15 minutes ago)" + PositionPrompt.Said(asked);
+                }
+                catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException)
+                {
+                    text = $"Couldn't save the local copy before {what}: {ex.Message.TrimEnd('.')}. The work carried on.";
+                }
+                Note(doc, text);
+                break;
+            default:
+                return null;
+        }
+        CallNotes.Add(text);
+        return text;
+    }
+
     /// <summary>What auto sync did during the running call (in its batches), for the call's result. Revit's thread only.</summary>
     private static readonly List<string> CallNotes = [];
 
