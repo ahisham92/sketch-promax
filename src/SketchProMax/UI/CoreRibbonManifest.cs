@@ -200,7 +200,14 @@ internal static class CoreRibbonManifest
         // 0.35.14: Under development, Settings and Help are one stack of three, so the first panel could take Lifeline and
         // Share tools as large buttons without widening the tab; License and Time saved moved into Help, Report bug to the pane.
         L(Pulldown("Sketch ProMax", "UnderDevelopment", "Under development", "test",
-            "Tools still being proven: embodied carbon and value engineering. Check their results before you use them.", small: true)),
+            "Tools still being proven: SiteTwin films, embodied carbon and value engineering. Check their results before you use them.", small: true)),
+        // SiteTwin films (0.35.135, the owner asked for it on this tab instead of a separate installer): the free films asked
+        // for on the SiteTwin website are made on this PC by a separate low-priority process, never in Revit (UI/SiteTwinWindow).
+        // Its slot is the one Open folders gave up (now on the pane's Files section).
+        L(Entry("UnderDevelopment", "SiteTwinFilms", "SiteTwin films", "sitetwin-films", "view",
+            "Makes the free construction films asked for on the SiteTwin website, on this PC, outside Revit.",
+            "On the website's Film tab, click Copy connect code, then press this. It sets itself up once (about 1 GB in your own user folder, " +
+            "no admin rights), then runs at low priority by itself, keeps going when Revit closes and starts again when Revit opens.")),
         T("UnderDevelopment", "embodied_carbon", "Embodied carbon", "boq", "Total tCO2e and kgCO2e/m² with breakdowns, top contributors and assumptions, to Excel and CSV. Reads the model only."),
         T("UnderDevelopment", "carbon_compare", "Compare options", "boq", "Compares two options or snapshots (e.g. cement replacement or a grade swap) and shows the saving."),
         T("UnderDevelopment", "carbon_view", "Carbon 3D view", "boq", "Makes a new 3D view coloured green to red by carbon intensity. Existing views are not changed."),
@@ -223,9 +230,7 @@ internal static class CoreRibbonManifest
         // Desktop app connection left the Help menu in 0.36 (now on the pane's Claude app section) to free a loader slot for
         // Signature pages.
         // Open Claude app left the Help menu in 0.35.3 (Desktop app connection opens it) to free a loader slot for the PDF editor.
-        L(Entry("HelpMenu", "UserFolders", "Open folders", "user-folders", "folder",
-            "Opens the folders where Sketch ProMax keeps your bug reports, learned tools, recipes, chats and checklists.",
-            "Each folder has Open and Copy path. To learn from a colleague's PC, copy these folders from there.")),
+        // Open folders left the Help menu in 0.35.135 (now on the pane's Files section) to free a loader slot for SiteTwin films.
         // License (0.35, in Help since 0.35.14): this PC's license, or on the owner's PC the License manager (UI/LicenseWindow, UI/LicenseManagerWindow).
         L(Entry("HelpMenu", "License", "License", "license", "settings",
             "This PC's license, and its PC code to send for a key. On the owner's PC: the License manager, to make keys, change their dates and cancel them.")),
@@ -256,6 +261,8 @@ internal static class CoreRibbonManifest
         L(Pane("Files", "SplitPdf", "Split PDF", "split-pdf",
             "Cuts a large PDF into parts of at most 18 MB (or the size you set), in page order, so each part can be attached in the chat and read whole. The original is not changed.")),
         // Lifeline: the change file of each model, replayed onto a good copy after a crash or a damaged file (UI/RecoverWindow).
+        L(Pane("Files", "OpenFolders", "Open folders", "user-folders",
+            "Opens the folders where Sketch ProMax keeps your bug reports, learned tools, recipes, chats and checklists. Each has Open and Copy path.")),
         L(Pane("Files", "Recover", "Lifeline", "recover",
             "Your changes since the last save, kept in a text file per model: replay them onto the open model after Revit closed by itself or the file was damaged.")),
         L(Tab("notes", "Notes", "Notes for this model")),

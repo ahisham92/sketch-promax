@@ -16,7 +16,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>SketchProMax</RootNamespace>
     <AssemblyName>SketchProMax</AssemblyName>
-    <Version>0.35.134</Version>
+    <Version>0.35.135</Version>
     <!-- Copy NuGet dependencies (System.Text.Json on Revit 2024) next to the add-in DLL. -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -85,6 +85,8 @@
     <EmbeddedResource Include="..\..\assets\logo\sketch-promax.ico" LogicalName="SketchProMax.sketch-promax.ico" />
     <!-- The chat home screen's prompt library (Chat/PromptLibrary). -->
     <EmbeddedResource Include="Chat\chat-prompts.json" LogicalName="SketchProMax.chat-prompts.json" />
+    <!-- SiteTwin films: the renderer's setup-and-run script, written to the user's folder each start (SiteTwin/SiteTwinFilms). -->
+    <EmbeddedResource Include="SiteTwin\sitetwin-films.ps1" LogicalName="SketchProMax.sitetwin-films.ps1" />
   </ItemGroup>
 
   <!-- The built-in embodied carbon factor table (generic placeholders, versioned inside the file). -->

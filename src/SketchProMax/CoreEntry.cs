@@ -112,6 +112,8 @@ public static class CoreEntry
             "export-chats-bugs" => QuickTools.ExportChatsAndBugs(app),
             // Time saved and working time for the active model (0.32+).
             "time-saved" => TimeSavedWindow.Command(app),
+            // SiteTwin films (0.35.135): connect to the SiteTwin website and switch the free film renderer on or off.
+            "sitetwin-films" => SiteTwinWindow.Open(),
             // The zero-mistake issue check (0.33+): the pass/fail window for the issue set.
             "issue-check" => IssueGateWindow.Command(app),
             // The pre-submission checklist (0.35+): the office's checklist in stages, ending in a signed Word file.

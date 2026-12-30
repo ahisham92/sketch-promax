@@ -13,6 +13,7 @@
     <Compile Include="../../src/SketchProMax/Chat/StreamJson.cs" Link="StreamJson.cs" />
     <Compile Include="../../src/SketchProMax/Phone/IrisClient.cs" Link="IrisClient.cs" />
     <Compile Include="../../src/SketchProMax/Phone/PhoneLink.cs" Link="PhoneLink.cs" />
+    <Compile Include="../../src/SketchProMax/SiteTwin/SiteTwinFilms.cs" Link="SiteTwinFilms.cs" />
     <Compile Include="../../src/SketchProMax/Phone/PhoneProjects.cs" Link="PhoneProjects.cs" />
     <Compile Include="../../src/SketchProMax/Phone/PhonePictures.cs" Link="PhonePictures.cs" />
     <Compile Include="../../src/SketchProMax/Chat/PlanUsage.cs" Link="PlanUsage.cs" />
