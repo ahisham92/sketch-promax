@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 using System.Text.Json;
 
@@ -142,6 +143,7 @@ internal static class KeptRun
     {
         try
         {
+            if (Ran.Find(Ran.Folder, id) is { } ran) return ran;
             var e = WorkedCode.Load().FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
             return e is null ? null : (WorkedCode.CodeOf(e), e.Description, e.OwnTransactions);
         }
@@ -152,6 +154,76 @@ internal static class KeptRun
     {
         try { return JobRecipes.StepById(id)?.Input; }
         catch (Exception) { return null; }
+    }
+
+    /// <summary>
+    /// Code that just worked, by an id of its exact text (bug 178). On 30 Dec 2026 jobs typed out again, for the next berth,
+    /// view or sheet, code they or another job had run minutes before (38 calls, 107,000 characters), because nothing gave
+    /// them an id for it: the library keeps code by its shape and folds a run into an older entry, so its id can hold other
+    /// code later. This id always gives back this exact code, so from=… with replace runs what the job meant and nothing else.
+    /// One small file each, for both Revit windows, kept a week.
+    /// </summary>
+    internal static class Ran
+    {
+        /// <summary>Code shorter than this is quicker to type again than to name.</summary>
+        public const int MinCode = 300;
+
+        public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SketchProMax", "worked-code", "ran");
+
+        /// <summary>The id of exactly this code: "r" and seven hex digits, never a library id (those have eight).</summary>
+        public static string IdOf(string code)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(code ?? ""));
+            return "r" + string.Concat(hash.Take(4).Select(b => b.ToString("x2"))).Substring(0, 7);
+        }
+
+        /// <summary>Keeps code that worked under its own id; the id, or null when it is too short to be worth naming.</summary>
+        public static string? Note(string folder, string code, string description, bool ownTransactions, DateTime nowUtc)
+        {
+            code ??= "";
+            if (code.Trim().Length < MinCode) return null;
+            var id = IdOf(code);
+            try
+            {
+                Directory.CreateDirectory(folder);
+                var path = Path.Combine(folder, id + ".json");
+                if (!File.Exists(path))
+                    File.WriteAllText(path, JsonSerializer.Serialize(new Saved(code, description ?? "", ownTransactions)));
+                else File.SetLastWriteTimeUtc(path, nowUtc);
+                if (nowUtc.Minute % 10 == 0) Prune(folder, nowUtc);
+            }
+            catch (Exception) { return null; } // not kept: the job just isn't told an id
+            return id;
+        }
+
+        public static (string Code, string Description, bool OwnTransactions)? Find(string folder, string id)
+        {
+            id = (id ?? "").Trim();
+            if (id.Length != 8 || id[0] != 'r') return null;
+            try
+            {
+                var path = Path.Combine(folder, id.ToLowerInvariant() + ".json");
+                if (!File.Exists(path)) return null;
+                var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(path));
+                return saved is { Code.Length: > 0 } ? (saved.Code, saved.Description, saved.OwnTransactions) : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static void Prune(string folder, DateTime nowUtc)
+        {
+            foreach (var f in Directory.EnumerateFiles(folder, "r*.json"))
+                try { if (nowUtc - File.GetLastWriteTimeUtc(f) > TimeSpan.FromDays(7)) File.Delete(f); }
+                catch (Exception) { /* next time */ }
+        }
+
+        /// <summary>The line a code result ends with: how to run the same code for the next berth, view or sheet by its id.</summary>
+        public static string Line(string id) =>
+            $"Ran as {id}. For this same step on another berth, view or sheet, don't type the code again: send from=\"{id}\" " +
+            "with replace=[{\"old\":…,\"new\":…}] for only what differs (ids, berth numbers, names).";
+
+        private sealed record Saved(string Code, string Description, bool OwnTransactions);
     }
 
     /// <summary>The line that tells a job how to run kept code without typing it again.</summary>

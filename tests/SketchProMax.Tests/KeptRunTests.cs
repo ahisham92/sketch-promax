@@ -89,5 +89,46 @@ internal static class KeptRunTests
             && server.Contains("job.Delivered = true;"), "");
 
         check("kept run: the how-to line names the id and from/replace", KeptRun.HowTo("c7fa45fc").Contains("from=\"c7fa45fc\"") && KeptRun.HowTo("x").Contains("replace="), "");
+
+        // Code that worked gets an id of its exact text, to run again for the next berth, view or sheet (bug 178).
+        var folder = Path.Combine(Path.GetTempPath(), "spm-ran-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        try
+        {
+            var now = new DateTime(2026, 12, 30, 12, 3, 0, DateTimeKind.Utc);
+            var id = KeptRun.Ran.Note(folder, Kept, "B7-11 decks: top falls to the front beam", true, now);
+            var again = KeptRun.Ran.Note(folder, Kept, "same code, other words", false, now);
+            var other = KeptRun.Ran.Note(folder, Kept.Replace("3350", "3351"), "x", false, now);
+            check("ran (bug 178): code that worked gets a short id of its exact text (r and 7 hex digits), the same id each time, another for other text; short code none",
+                id is { Length: 8 } && id[0] == 'r' && again == id && other is not null && other != id && KeptRun.Ran.Note(folder, "return 1;", "tiny", false, now) is null, id + " " + other);
+            var found = KeptRun.Ran.Find(folder, id!);
+            check("ran (bug 178): its id gives back exactly that code with its description and own_transactions; a library id or an unknown one gives nothing here",
+                found is { } f && f.Code == Kept && f.Description.StartsWith("B7-11") && f.OwnTransactions && KeptRun.Ran.Find(folder, "c7fa45fc") is null && KeptRun.Ran.Find(folder, "r0000000") is null, "");
+            (string, string, bool)? Both(string x) => KeptRun.Ran.Find(folder, x) ?? Lookup(x);
+            var (next, err) = KeptRun.Expand(id!, replace, "B4-6 decks: top falls to the front beam", Both, Step);
+            check("ran (bug 178): from=<ran id> with replace runs that code with only what differs changed",
+                next is not null && err is null && next.Code.Contains("{\"4\",\"5\",\"6\"}") && next.Code.Contains("3550 / 304.8") && next.OwnTransactions == true, err ?? "");
+            var line = KeptRun.Ran.Line(id!);
+            check("ran (bug 178): the line after a result names the id, from= and replace, for another berth, view or sheet",
+                line.StartsWith("Ran as " + id) && line.Contains("from=\"" + id + "\"") && line.Contains("replace=") && line.Contains("another berth"), line);
+            var code = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Tools/CodeTools.cs"));
+            var kept = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Tools/KeptRun.cs"));
+            check("ran (bug 178): a code call that worked ends with its ran id, and from= looks there first",
+                code.Contains("KeptRun.Ran.Note(KeptRun.Ran.Folder, code, description") && kept.Contains("if (Ran.Find(Ran.Folder, id) is { } ran) return ran;"), "");
+        }
+        finally { try { Directory.Delete(folder, true); } catch (Exception) { } }
+
+        // sheet_readback picks a berth's sheets with no code (bug 178).
+        var noNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var two = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "02-SC-101" };
+        check("sheet readback (bug 178): sheets by number, by number start (with a name filter), or by name; fields by name in any case, all when none asked",
+            SheetPick.Matches("02-SC-101", "PILES PLAN", two, null, null) && !SheetPick.Matches("02-SC-102", "PILES PLAN", two, null, null)
+            && SheetPick.Matches("02-SC-301", "SECTIONS", noNumbers, "02-sc-", null) && !SheetPick.Matches("03-SC-301", "SECTIONS", noNumbers, "02-SC-", null)
+            && !SheetPick.Matches("02-SC-301", "SECTIONS", noNumbers, "02-SC-", "PLAN") && SheetPick.Matches("01-SC-100", "KEY PLAN", noNumbers, null, "key")
+            && SheetPick.Wanted("Issue Date", ["issue date"]) && !SheetPick.Wanted("Drawn By", ["issue date"]) && SheetPick.Wanted("Drawn By", []), "");
+        var registry = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Tools/ToolRegistry.cs"));
+        var self = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Tools/SelfTest.cs"));
+        var targets = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Bridge/RevitTargets.cs"));
+        check("sheet readback (bug 178): the tool is listed, has a self-test case, and a job's first query code is pointed to it",
+            registry.Contains("new SheetReadbackTool(),") && self.Contains("new(\"sheet_readback\"") && targets.Contains("and sheet_readback"), "");
     }
 }

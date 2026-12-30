@@ -29,6 +29,7 @@ public sealed class ToolRegistry
         new QueryElementsTool(),
         new GetElementParametersTool(),
         new ListViewsAndSheetsTool(),
+        new SheetReadbackTool(),
         new ListViewTemplatesTool(),
         new ListTypesTool(),
         new ListRevisionsTool(),
