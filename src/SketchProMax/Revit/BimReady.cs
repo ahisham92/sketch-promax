@@ -27,6 +27,11 @@ internal static class BimReady
     private static Autodesk.Revit.ApplicationServices.Application? _app;
     private static DateTime _lastChange;
     private const int TypesPerIdle = 8;
+    /// <summary>
+    /// One idle moment stops taking more types once it has used this much of Revit's time: in December 2026 the filling
+    /// held Revit over 300 ms at 174 idle moments (8 types each, up to 189 s once on a big model). Now one type at a time.
+    /// </summary>
+    private static readonly TimeSpan IdleBudget = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(3);
 
     public static void Start(UIApplication app)
@@ -132,24 +137,30 @@ internal static class BimReady
     {
         lock (Pending) if (Pending.Count == 0 || DateTime.UtcNow - _lastChange < Quiet) return;
         if (App.Dispatcher.IsRunning) return;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (Document doc in app.Application.Documents)
         {
-            List<long> batch;
-            lock (Pending)
-            {
-                if (!Pending.TryGetValue(doc.Title, out var set)) continue;
-                batch = set.Take(TypesPerIdle).ToList();
-                set.ExceptWith(batch);
-                if (set.Count == 0) Pending.Remove(doc.Title);
-            }
             if (doc.IsFamilyDocument || doc.IsReadOnly || doc.IsModifiable || doc.IsLinked) continue;
-            try
+            // One type at a time, until this idle moment's share of Revit's time is used; the rest waits for the next.
+            for (var n = 0; n < TypesPerIdle && clock.Elapsed < IdleBudget; n++)
             {
-                var spec = LoiFill.SpecOf(DefFor(doc));
-                var answer = LoiFill.AutoAnswer(doc, spec, batch);
-                if (answer.Length > 0) LoiFill.Apply(doc, spec, answer);
+                long type;
+                lock (Pending)
+                {
+                    if (!Pending.TryGetValue(doc.Title, out var set) || set.Count == 0) break;
+                    type = set.First();
+                    set.Remove(type);
+                    if (set.Count == 0) Pending.Remove(doc.Title);
+                }
+                try
+                {
+                    var spec = LoiFill.SpecOf(DefFor(doc));
+                    var answer = LoiFill.AutoAnswer(doc, spec, [type]);
+                    if (answer.Length > 0) LoiFill.Apply(doc, spec, answer);
+                }
+                catch (Exception) { /* best effort: the checklist's Make it BIM-ready fills what is left */ }
             }
-            catch (Exception) { /* best effort: the checklist's Make it BIM-ready fills what is left */ }
+            if (clock.Elapsed >= IdleBudget) break;
         }
         // Forget models that were closed.
         lock (Pending)

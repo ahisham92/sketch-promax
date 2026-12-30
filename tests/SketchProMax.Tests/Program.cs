@@ -28,10 +28,11 @@ void Check(string name, bool ok, string detail = "")
 {
     var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
         .Select(p => MetadataReference.CreateFromFile(p)).ToList();
+    var renamed = new HashSet<string>();
     (Type? Type, string Errors) One(string source)
     {
         var compilation = CSharpCompilation.Create("t" + Guid.NewGuid().ToString("N"),
-            [CSharpSyntaxTree.ParseText(RevitStubs), CSharpSyntaxTree.ParseText(ScriptSource.Wrap(source), new CSharpParseOptions(LanguageVersion.Latest))],
+            [CSharpSyntaxTree.ParseText(RevitStubs), CSharpSyntaxTree.ParseText(ScriptSource.Wrap(source, renamed), new CSharpParseOptions(LanguageVersion.Latest))],
             references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable));
         using var pe = new MemoryStream();
         var emitted = compilation.Emit(pe);
@@ -41,6 +42,8 @@ void Check(string name, bool ok, string detail = "")
         return (Assembly.Load(pe.ToArray()).GetType("SketchProMaxScript")!, "");
     }
     var variants = ScriptSource.Variants(code);
+    // As the add-in does: a snippet that declares its own log/app/... compiles with the given ones renamed.
+    if (ScriptSource.Shadowed(One(code).Errors) is { Count: > 0 } shadowed) renamed.UnionWith(shadowed);
     var full = One(variants[0]);
     if (full.Type is not null || variants.Count == 1) return full;
     var plain = One(code);
@@ -71,6 +74,16 @@ Check("checks: a lambda that returns nothing still compiles (loops-only version)
     Run("var l = new List<int>(); Enumerable.Range(0, 3).ToList().ForEach(i => l.Add(i)); return l.Count;").Errors);
 Check("checks: a mistake is reported on its own line", Run("var x = 1;\nfor (var i = 0; i < 3; i++) { x += i; }\nreturn y;").Errors.StartsWith("line 3"),
     Run("var x = 1;\nfor (var i = 0; i < 3; i++) { x += i; }\nreturn y;").Errors);
+Check("own names: a snippet's own 'log' list compiles and is the one it uses",
+    Equals(Run("var log = new List<string>(); log.Add(\"a\"); log.Add(\"b\"); return log.Count;").Result, 2),
+    Run("var log = new List<string>(); log.Add(\"a\"); log.Add(\"b\"); return log.Count;").Errors);
+Check("own names: a snippet's own 'app' compiles too", Equals(Run("var app = new[] { 1, 2, 3 };\nreturn app.Sum();").Result, 6),
+    Run("var app = new[] { 1, 2, 3 };\nreturn app.Sum();").Errors);
+Check("own names: the given log still works when not declared again", Equals(Run("log.Append(\"x\"); return log.Length;").Result, 1),
+    Run("log.Append(\"x\"); return log.Length;").Errors);
+Check("own names: only the given variables are renamed", ScriptSource.Shadowed("line 2: A local or parameter named 's' cannot be declared in this scope because that name is used in an enclosing local scope to define a local or parameter").Count == 0
+    && ScriptSource.Shadowed("line 2: A local or parameter named 'log' cannot be declared in this scope because that name is used in an enclosing local scope to define a local or parameter").Contains("log"));
+Check("own names: a real mistake still reports its own line", Run("var log = 1;\nreturn nope;").Errors.Contains("line 2"), Run("var log = 1;\nreturn nope;").Errors);
 Check("checks: a snippet that can't be parsed is compiled as written", ScriptSource.Variants("return 1;").Last() == "return 1;");
 foreach (var (what, code) in new[]
 {

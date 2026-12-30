@@ -331,17 +331,25 @@ internal static class ScriptCompiler
         var variants = ScriptSource.Variants(code);
         var order = variants.Count == 3 ? new List<string> { variants[0], variants[2], variants[1] } : variants;
         var errors = "";
+        // A snippet that declares its own "log", "app"... (CS0136) is compiled again with the given ones renamed.
+        var renamed = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < order.Count; i++)
         {
-            var (assembly, context, failed) = Emit(order[i]);
+            var (assembly, context, failed) = Emit(order[i], renamed);
             if (assembly is null)
             {
+                if (ScriptSource.Shadowed(failed) is { Count: > 0 } shadowed && !shadowed.IsSubsetOf(renamed))
+                {
+                    renamed.UnionWith(shadowed);
+                    i = -1;
+                    continue;
+                }
                 if (order[i] == code) return (null, failed);
                 errors = failed;
                 continue;
             }
             // The snippet as written compiled after a checked version didn't: use the in-between one if it compiles.
-            if (order[i] == code && i + 1 < order.Count && Emit(order[i + 1]) is { Assembly: { } better } loops)
+            if (order[i] == code && i + 1 < order.Count && Emit(order[i + 1], renamed) is { Assembly: { } better } loops)
                 (assembly, context) = (better, loops.Context);
             var type = assembly.GetType("SketchProMaxScript")!;
             var method = type.GetMethod("Run")!;
@@ -358,9 +366,9 @@ internal static class ScriptCompiler
         return (null, errors);
     }
 
-    private static (Assembly? Assembly, object? Context, string Errors) Emit(string code)
+    private static (Assembly? Assembly, object? Context, string Errors) Emit(string code, ICollection<string> renamed)
     {
-        var tree = CSharpSyntaxTree.ParseText(ScriptSource.Wrap(code), new CSharpParseOptions(LanguageVersion.Latest));
+        var tree = CSharpSyntaxTree.ParseText(ScriptSource.Wrap(code, renamed), new CSharpParseOptions(LanguageVersion.Latest));
         // No member whose signature names ImmutableArray (System.Collections.Immutable) is called from here: the
         // options come from Roslyn's own defaults via With*, and the diagnostics are read as a plain IEnumerable. On
         // Revit 2024 this DLL and Roslyn could otherwise disagree about which System.Collections.Immutable they use
