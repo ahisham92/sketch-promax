@@ -56,6 +56,7 @@ public sealed class SettingsWindow : Window
     private readonly ComboBox _jobReview = new() { MinHeight = 26, MinWidth = 200, Margin = new Thickness(6, 0, 6, 0) };
     private readonly CheckBox _autoSync = Check("Synchronize with central after every");
     private readonly CheckBox _autopilotWeekly = Check("When a weekly limit pauses the autopilot, carry on by itself when the week resets");
+    private readonly ComboBox _handover = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _apJob = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _apFive = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _apWeek = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
@@ -111,6 +112,9 @@ public sealed class SettingsWindow : Window
         _jobReview.SelectedIndex = Chat.JobReview.Normal(_settings.ChatJobReview) switch { Chat.JobReview.AutopilotOnly => 1, Chat.JobReview.Off => 2, _ => 0 };
         _autoSync.IsChecked = _settings.AutoSync;
         _autopilotWeekly.IsChecked = _settings.AutopilotResumeWeekly;
+        foreach (var n in Chat.JobHandover.Choices)
+            _handover.Items.Add(new ComboBoxItem { Content = n == 0 ? "never" : n.ToString(System.Globalization.CultureInfo.CurrentCulture), Tag = n });
+        _handover.SelectedIndex = Array.IndexOf(Chat.JobHandover.Choices, _settings.ChatJobHandoverSteps) is var h and >= 0 ? h : Array.IndexOf(Chat.JobHandover.Choices, Chat.JobHandover.DefaultSteps);
         Fill(_apJob, Chat.JobBudget.Choices, _settings.AutopilotJobBudget, Chat.JobBudget.DefaultPercent, "never");
         Fill(_apFive, FiveHourChoices, _settings.AutopilotFiveHourMax, 90, null);
         Fill(_apWeek, WeekChoices, _settings.AutopilotWeekShare, 25, "no cap");
@@ -470,6 +474,8 @@ public sealed class SettingsWindow : Window
         reviewAfter.VerticalAlignment = VerticalAlignment.Center;
         reviewRow.Children.Add(reviewAfter);
         page.Children.Add(reviewRow);
+        page.Children.Add(LimitRow("A job carries on in a fresh conversation every", Place("ChatJobHandoverSteps", _handover), "steps (keeps each step quick; 40 is usual)",
+            "A long job re-reads its whole conversation at every step, so it gets slower. After this many steps it carries on in a fresh conversation that has everything you said, what it did and what is left, word for word. It never hands over in the middle of a change."));
         page.Children.Add(SubHeading("Synchronize with central"));
         var syncRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         _autoSync.VerticalAlignment = VerticalAlignment.Center;
@@ -1214,6 +1220,7 @@ public sealed class SettingsWindow : Window
         var motion = _motion.FirstOrDefault(m => m.Button.IsChecked == true).Level;
         _settings.ChatAnimations = Chat.MotionLevels.Store(motion);
         _settings.ChatJobLimit = (_jobLimit.SelectedItem as ComboBoxItem)?.Tag is int limit ? limit : Chat.JobBoard.DefaultLimit;
+        _settings.ChatJobHandoverSteps = Picked(_handover, Chat.JobHandover.DefaultSteps);
         _settings.ChatJobBudget = (_jobBudget.SelectedItem as ComboBoxItem)?.Tag is int budget ? budget : Chat.JobBudget.DefaultPercent;
         _settings.ChatJobReview = (_jobReview.SelectedItem as ComboBoxItem)?.Tag as string ?? Chat.JobReview.Always;
         _settings.ChatCrewYou = _crewYou.Text.Trim();

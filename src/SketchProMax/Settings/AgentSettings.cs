@@ -76,6 +76,12 @@ public sealed class AgentSettings
     /// <summary>A job pauses itself after using this percent of the plan's 5-hour limit (Chat.JobBudget; 0: never).</summary>
     public int ChatJobBudget { get; set; } = 15;
 
+    /// <summary>
+    /// After this many steps a job carries on in a fresh, short conversation (Chat.JobHandover, bug 174): each step
+    /// then re-reads far less. 0: never.
+    /// </summary>
+    public int ChatJobHandoverSteps { get; set; } = Chat.JobHandover.DefaultSteps;
+
     /// <summary>Which finished jobs a teammate checks before they are reported (Chat.JobReview: always, autopilot or off).</summary>
     public string ChatJobReview { get; set; } = "always";
 

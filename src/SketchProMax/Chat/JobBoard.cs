@@ -74,6 +74,8 @@ internal sealed class ChatJob
     public string Effort { get; set; } = "";
     /// <summary>True once it has a Claude Code session (the next run resumes it).</summary>
     public bool HasSession { get; set; }
+    /// <summary>Steps taken in its current conversation, for the handover to a fresh one (JobHandover, bug 174).</summary>
+    public int SessionSteps { get; set; }
     /// <summary>
     /// Messages for it not sent yet, each saying who sent it ("The user says: …", "The main chat says: …"): they go as
     /// its next run (or right after the current one).
