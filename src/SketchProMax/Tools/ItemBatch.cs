@@ -99,6 +99,8 @@ internal static class ItemBatch
             if (halted != JobState.Running) { result.Items.Add(new(what, false, JobControl.NotDone(halted), null)); continue; }
             if (stopped is not null) { result.Items.Add(new(what, false, "not done: " + stopped, null)); continue; }
             if (budget is { } most && index > 1 && clock.Elapsed >= most) { result.Items.Add(new(what, false, TimeLeft, null)); continue; }
+            // The user started working in Revit: the items done are kept, the rest waits for the next call (Revit.GiveWay, bug 180).
+            if (cancellable && index > 1 && Revit.GiveWay.LeaveRest(clock.Elapsed)) { budget = TimeSpan.Zero; result.Items.Add(new(what, false, TimeLeft, null)); continue; }
             if (cancellable && Jobs.CancelRequested) { result.Items.Add(new(what, false, "not done: stopped on request (cancel_job)", null)); continue; }
             if (list.Count > 20 && index % 10 == 0) Jobs.Report($"{name}: {index} of {list.Count}");
             if (index > 1) group.SyncIfDue();
@@ -177,6 +179,8 @@ internal static class ItemBatch
     {
         var list = items.ToList();
         var result = new Result();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var leftRest = false;
         if (doc.IsModifiable)
             throw new InvalidOperationException("ItemBatch needs to start its own transactions; a transaction is already open.");
 
@@ -203,6 +207,8 @@ internal static class ItemBatch
                 if (halted != JobState.Running) { result.Items.Add(new(what, false, JobControl.NotDone(halted), null)); continue; }
                 if (stopped is not null) { result.Items.Add(new(what, false, "not done: " + stopped, null)); continue; }
                 if (cancellable && Jobs.CancelRequested) { result.Items.Add(new(what, false, "not done: stopped on request (cancel_job)", null)); continue; }
+                // The user started working in Revit: the items done are kept, the rest waits for the next call (Revit.GiveWay, bug 180).
+                if (leftRest || cancellable && index > 1 && Revit.GiveWay.LeaveRest(clock.Elapsed)) { leftRest = true; result.Items.Add(new(what, false, TimeLeft, null)); continue; }
                 if (list.Count > 20 && index % 10 == 0) Jobs.Report($"{name}: {index} of {list.Count}");
                 if (index > 1) group.SyncIfDue();
 

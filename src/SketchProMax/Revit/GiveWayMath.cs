@@ -33,6 +33,17 @@ internal static class GiveWayMath
     public static bool StopStep(bool on, bool? revitInFront, TimeSpan sinceInput, TimeSpan ran) =>
         Working(on, revitInFront, sinceInput) && ran >= StepGrace && sinceInput < ran;
 
+    /// <summary>A job's batch keeps at least this much work before it leaves the rest for the user (its items are kept).</summary>
+    public static readonly TimeSpan BatchGrace = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// True when a parallel job's batch that has run <paramref name="ran"/> should leave its remaining items for the next
+    /// call: the user is working in Revit and the batch did at least <see cref="BatchGrace"/> of work. Unlike a code call
+    /// nothing is rolled back: the items done stay done.
+    /// </summary>
+    public static bool LeaveRest(bool on, bool? revitInFront, TimeSpan sinceInput, TimeSpan ran) =>
+        Working(on, revitInFront, sinceInput) && ran >= BatchGrace;
+
     /// <summary>What a code call stopped for the user says to the job's Claude.</summary>
     public static string StopText(int seconds) =>
         $"Stopped after {seconds} s because the user started working in Revit: while one call runs they can't use Revit. Nothing " +

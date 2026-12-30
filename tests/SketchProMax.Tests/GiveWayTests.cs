@@ -18,6 +18,11 @@ internal static class GiveWayTests
         check("give way: a long step with nobody at Revit carries on", !GiveWayMath.StopStep(true, true, s(30), s(60)), "");
         check("give way: a long step with Revit not in front carries on", !GiveWayMath.StopStep(true, false, s(0.5), s(30)), "");
 
+        check("give way: a job's batch keeps its first second of work", !GiveWayMath.LeaveRest(true, true, s(0.3), s(0.5)), "");
+        check("give way: then leaves the rest when the user works", GiveWayMath.LeaveRest(true, true, s(0.3), s(1.5)), "");
+        check("give way: a batch with nobody at Revit carries on", !GiveWayMath.LeaveRest(true, true, s(20), s(30)), "");
+        check("give way: a batch with the switch off carries on", !GiveWayMath.LeaveRest(false, true, s(0.3), s(30)), "");
+
         var text = GiveWayMath.StopText(12);
         check("give way: the stop says nothing was kept and to carry on smaller", text.Contains("12 s") && text.Contains("Nothing") && text.Contains("smaller steps"), text);
     }

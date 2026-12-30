@@ -1,4 +1,5 @@
 using SketchProMax.Settings;
+using SketchProMax.Tools;
 
 namespace SketchProMax.Revit;
 
@@ -33,6 +34,31 @@ internal static class GiveWay
     public static bool Now()
     {
         try { return GiveWayMath.Working(On, SwitchGate.RevitInFront(), SwitchGate.SinceInput()); }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>
+    /// Off Revit's thread, between the steps of a read that goes on in steps (issue check, format check): waits while the
+    /// user works in Revit, so those steps don't run back to back under their hand. Ends early when <paramref name="stopping"/>
+    /// says so. Returns how long it waited.
+    /// </summary>
+    public static async Task<TimeSpan> WaitAsync(Func<bool>? stopping = null, string? what = null)
+    {
+        if (!Now()) return TimeSpan.Zero;
+        var started = DateTime.UtcNow;
+        while (Now() && stopping?.Invoke() != true) await Task.Delay(250).ConfigureAwait(false);
+        var waited = DateTime.UtcNow - started;
+        if (what is not null && waited.TotalSeconds >= 5) ActivityLog.Note("gave_way", GiveWayMath.Waited(what, (int)waited.TotalSeconds));
+        return waited;
+    }
+
+    /// <summary>
+    /// At an item boundary of a parallel job's batch (ItemBatch): true when the rest should be left for the next call
+    /// because the user started working in Revit (the items done are kept; the next call waits for the user).
+    /// </summary>
+    public static bool LeaveRest(TimeSpan ran)
+    {
+        try { return Bridge.Jobs.Running is { Owner: not null } && GiveWayMath.LeaveRest(On, SwitchGate.RevitInFront(), SwitchGate.SinceInput(), ran); }
         catch (Exception) { return false; }
     }
 
