@@ -76,7 +76,7 @@ public sealed class SaveModelTool : IRevitTool
             }
             foreach (Document other in app.Application.Documents)
             {
-                if (other.Equals(doc) || other.IsLinked || other.IsFamilyDocument) continue;
+                if (other.Equals(doc) || other.IsLinked || other.IsFamilyDocument || SketchProMax.Revit.ChangeKeeper.IsKept(other)) continue;
                 foreach (var type in new FilteredElementCollector(other).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>())
                 {
                     try

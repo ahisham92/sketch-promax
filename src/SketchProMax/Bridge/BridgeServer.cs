@@ -247,7 +247,7 @@ public sealed class BridgeServer
                     {
                         var active = app.ActiveUIDocument?.Document;
                         return app.Application.Documents.Cast<Autodesk.Revit.DB.Document>()
-                            .Where(d => !d.IsFamilyDocument && !d.IsLinked)
+                            .Where(d => !d.IsFamilyDocument && !d.IsLinked && !SketchProMax.Revit.ChangeKeeper.IsKept(d))
                             .Select(d => new { title = d.Title, path = d.PathName, active = active != null && d.Equals(active) })
                             .ToList();
                     }, ct);
@@ -948,7 +948,7 @@ public sealed class BridgeServer
     private static string? Activate(UIApplication app, string title)
     {
         var doc = app.Application.Documents.Cast<Autodesk.Revit.DB.Document>()
-            .Where(d => !d.IsFamilyDocument && !d.IsLinked)
+            .Where(d => !d.IsFamilyDocument && !d.IsLinked && !SketchProMax.Revit.ChangeKeeper.IsKept(d))
             .FirstOrDefault(d => string.Equals(d.Title, title, StringComparison.OrdinalIgnoreCase));
         if (doc is null) return $"'{title}' is not open in this Revit session.";
         if (app.ActiveUIDocument?.Document.Equals(doc) == true) return null;

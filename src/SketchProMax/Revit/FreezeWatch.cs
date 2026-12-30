@@ -91,7 +91,7 @@ internal static class FreezeWatch
             var list = new List<string>();
             if (app.ActiveUIDocument?.Document is { IsFamilyDocument: false, PathName: { Length: > 0 } active }) list.Add(active);
             foreach (Autodesk.Revit.DB.Document doc in app.Application.Documents)
-                if (!doc.IsFamilyDocument && !doc.IsLinked && doc.PathName is { Length: > 0 } path && !list.Contains(path, StringComparer.OrdinalIgnoreCase))
+                if (!doc.IsFamilyDocument && !doc.IsLinked && !ChangeKeeper.IsKept(doc) && doc.PathName is { Length: > 0 } path && !list.Contains(path, StringComparer.OrdinalIgnoreCase))
                     list.Add(path);
             _models = list.ToArray();
         }

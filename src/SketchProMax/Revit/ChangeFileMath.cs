@@ -658,6 +658,22 @@ internal static class ChangeFileMath
     public const int KeepMost = 60;
 
     /// <summary>
+    /// How much of one idle moment a go's copy step may take (bug 159): it copies one element, then more only while
+    /// under this. Between steps Revit answers the user and the chat's calls.
+    /// </summary>
+    public const int KeepStepMs = 150;
+
+    /// <summary>The mouse or keyboard used this recently: a running go saves what it copied and stops (the rest waits for the next go).</summary>
+    public const int KeepPauseMs = 2000;
+
+    /// <summary>The longest a go may keep the kept-elements project open (it has no window, and other tools must not meet it): then it saves and stops.</summary>
+    public const int KeepGoMostMs = 120000;
+
+    /// <summary>Whether a running go should save what it copied and stop now: the user is back, it has run too long, or copies stopped for the session.</summary>
+    public static bool KeepStopGo(TimeSpan sinceInput, int goMs, bool off) =>
+        off || sinceInput.TotalMilliseconds < KeepPauseMs || goMs > KeepGoMostMs;
+
+    /// <summary>
     /// The "not done" lines grouped by reason, commonest first, for the window: one row for each reason with how many
     /// (the lines stay in the report). <paramref name="max"/> reasons; the rest are counted in the last entry.
     /// </summary>
