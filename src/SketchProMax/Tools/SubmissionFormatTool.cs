@@ -25,8 +25,9 @@ public sealed class SubmissionFormatTool : IRevitTool
         "title, scale that is not standard or differs between a berth's parts, view running off the sheet, missing " +
         "schedule, empty sheet, empty or overlapping tag, pile inside the matchlines with no tag, tag on a pile beyond the matchline, key plan highlighting another berth, " +
         "issue date written another way, drawing cited that is not a sheet, and typed-over dimension, with the fix: call it BEFORE " +
-        "saying a submission is done; the work is done when it lists nothing. In a big model one call reads the tags of " +
-        "only as many views as fit in about a minute: while its note says NOT COMPLETE, call check again. Scales are usual ones, not fixed: a view too " +
+        "saying a submission is done; the work is done when it lists nothing. From the chat it reads in short steps (Revit " +
+        "stays usable; collect the result with wait_for_job) and reuses sheets an earlier check read while the model is unchanged. " +
+        "Outside the chat one call reads the tags of only as many views as fit in about a minute: while its note says NOT COMPLETE, call check again. Scales are usual ones, not fixed: a view too " +
         "long for the sheet takes the next standard scale. 'look' in the result is what to see by eye. Changes nothing.";
     public string PropertiesJson => """
     {
@@ -55,37 +56,75 @@ public sealed class SubmissionFormatTool : IRevitTool
                 if (doc is null) return ToolResult.Error("No model is open.");
                 var berths = args.LongList("berths").Select(b => (int)b).Where(b => b > 0).Distinct().ToList();
                 if (berths.Count == 0 && args.OptLong("berth") is > 0 and var one) berths.Add((int)one);
-                var sheets = Read(doc, berths);
-                var numbered = sheets.Count(s => SubmissionFormat.Parse(s.Number) is { Berth: > 0 });
-                if (numbered == 0)
+                // From the chat: read in short steps, each its own Revit API call, so Revit answers meanwhile (bug 164).
+                if (Bridge.Jobs.CanContinue(Name) is { } job)
+                {
+                    var chat = Bridge.Approvals.Call?.Chat;
+                    job.Continuation = CheckInSteps(job, chat, berths);
+                    Bridge.Jobs.Report("Format check: listing the sheets");
                     return ToolResult.Ok(new
                     {
-                        sheets = sheets.Count, berthSheets = 0,
-                        note = "No sheet here is numbered <prefix>-<berth>-<discipline>-<series>, so there is nothing to compare. Call action=show for the list to build.",
+                        status = "checking", job = job.Id,
+                        next = $"The sheets are read in short steps and Revit stays usable meanwhile. Call wait_for_job (job_id {job.Id}) for the result.",
                     });
-                var issues = SubmissionFormat.Check(sheets, berths);
-                var pending = sheets.Sum(s => s.Views.Count(v => v.NotJudged));
-                var matrix = SubmissionFormat.Matrix(issues);
-                var checkedBerths = (berths.Count > 0 ? berths : sheets.Select(s => SubmissionFormat.Parse(s.Number)?.Berth ?? 0).Where(b => b > 0).Distinct().ToList()).OrderBy(b => b).ToList();
-                return ToolResult.Ok(new
-                {
-                    berths = checkedBerths,
-                    sheetsChecked = sheets.Count(s => SubmissionFormat.Parse(s.Number) is { } at && (at.Berth == 0 || checkedBerths.Contains(at.Berth))),
-                    open = issues.Count,
-                    viewsNotReadYet = pending,
-                    issues = issues.Select(i => new { sheet = i.Sheet, check = i.Check, problem = i.Problem, fix = i.Fix }).ToList(),
-                    sheetsWithOpenItems = matrix.Select(m => new { sheet = m.Key, checks = m.Value }).ToList(),
-                    look = SubmissionFormat.Look(sheets, checkedBerths),
-                    note = pending > 0
-                        ? $"NOT COMPLETE: {pending} view(s) are not read yet (Revit takes long to draw a full plan the first time). Call check again with the same berths until this note goes; each call carries on from where the last stopped."
-                        : issues.Count == 0
-                        ? "Every line of the format that can be read from the model holds. Go through 'look', and see each sheet once (capture_view_image) before saying it is done."
-                        : "The submission is not done while this lists anything: fix each line, then check again.",
-                });
+                }
+                return Checked(Read(doc, berths), berths, 0);
             }
             default:
                 return ToolResult.Error("action is show or check.");
         }
+    }
+
+    /// <summary>The chat's check as the job's continuation; ends the job.</summary>
+    private static async Task<ToolResult> CheckInSteps(Bridge.Job job, Bridge.JobControl? chat, List<int> berths)
+    {
+        try
+        {
+            var reader = await ReadInSteps(berths, () => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
+            if (reader is null) return ToolResult.Error($"{CancelPoint.Stopped}. The format check did not finish.");
+            return Checked(reader.Result, berths, reader.Reused);
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.Error($"The format check stopped ({ex.GetType().Name}: {ex.Message}).");
+        }
+        finally
+        {
+            job.Finished = DateTime.UtcNow;
+            if (Bridge.Jobs.Running == job) Bridge.Jobs.Running = null;
+        }
+    }
+
+    /// <summary>The check's answer from the sheets read. Needs no Revit.</summary>
+    private static ToolResult Checked(List<SubmissionFormat.Sheet> sheets, List<int> berths, int reused)
+    {
+        var numbered = sheets.Count(s => SubmissionFormat.Parse(s.Number) is { Berth: > 0 });
+        if (numbered == 0)
+            return ToolResult.Ok(new
+            {
+                sheets = sheets.Count, berthSheets = 0,
+                note = "No sheet here is numbered <prefix>-<berth>-<discipline>-<series>, so there is nothing to compare. Call action=show for the list to build.",
+            });
+        var issues = SubmissionFormat.Check(sheets, berths);
+        var pending = sheets.Sum(s => s.Views.Count(v => v.NotJudged));
+        var matrix = SubmissionFormat.Matrix(issues);
+        var checkedBerths = (berths.Count > 0 ? berths : sheets.Select(s => SubmissionFormat.Parse(s.Number)?.Berth ?? 0).Where(b => b > 0).Distinct().ToList()).OrderBy(b => b).ToList();
+        return ToolResult.Ok(new
+        {
+            berths = checkedBerths,
+            sheetsChecked = sheets.Count(s => SubmissionFormat.Parse(s.Number) is { } at && (at.Berth == 0 || checkedBerths.Contains(at.Berth))),
+            open = issues.Count,
+            viewsNotReadYet = pending,
+            issues = issues.Select(i => new { sheet = i.Sheet, check = i.Check, problem = i.Problem, fix = i.Fix }).ToList(),
+            sheetsWithOpenItems = matrix.Select(m => new { sheet = m.Key, checks = m.Value }).ToList(),
+            look = SubmissionFormat.Look(sheets, checkedBerths),
+            note = pending > 0
+                ? $"NOT COMPLETE: {pending} view(s) are not read yet (Revit takes long to draw a full plan the first time). Call check again with the same berths until this note goes; each call carries on from where the last stopped."
+                : issues.Count == 0
+                ? "Every line of the format that can be read from the model holds. Go through 'look', and see each sheet once (capture_view_image) before saying it is done."
+                : "The submission is not done while this lists anything: fix each line, then check again.",
+            reusedSheets = reused > 0 ? $"{reused} sheet(s) came from an earlier check of the unchanged model" : null,
+        });
     }
 
     /// <summary>
@@ -103,61 +142,221 @@ public sealed class SubmissionFormatTool : IRevitTool
     /// </remarks>
     internal static List<SubmissionFormat.Sheet> Read(Document doc, IReadOnlyCollection<int> berths, int budgetMs = 40000)
     {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var all = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => !s.IsPlaceholder).ToList();
-        var index = new Index(doc);
-        var result = new List<SubmissionFormat.Sheet>();
-        foreach (var s in all)
+        var reader = new Reader(doc, berths, budgetMs);
+        while (!reader.Step(int.MaxValue)) { }
+        return reader.Result;
+    }
+
+    /// <summary>
+    /// <see cref="Read"/> one piece at a time (bug 164: one check held a berths model for 40 s to over a minute in one
+    /// Revit call while chat jobs waited and the user couldn't work). <see cref="Step"/> reads sheets and views for about
+    /// the budget it is given (one view at least) and says when it is done; a caller that gives each step its own Revit
+    /// API call keeps Revit answering between them. With an overall budget (the one-call <see cref="Read"/>), views past
+    /// it are left not judged as before; in steps there is none, so every view is read. Sheets read in full are kept
+    /// (<see cref="Kept"/>) while the model is unchanged, so the next check of any job reads only what it has not read.
+    /// </summary>
+    internal sealed class Reader
+    {
+        private readonly Document _doc;
+        private readonly IReadOnlyCollection<int> _berths;
+        private readonly long _overallMs;
+        private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+        private readonly string _model;
+        private readonly string? _keyBefore;
+        private readonly Dictionary<string, SubmissionFormat.Sheet> _reused;
+        private readonly List<SubmissionFormat.Sheet> _readInFull = [];
+        private Index? _index;
+        private List<ViewSheet>? _all;
+        private int _si = -1, _pi;
+        private ViewSheet? _s;
+        private SubmissionFormat.Sheet? _sheet;
+        private (int Berth, int Series, string Prefix, string Discipline) _at;
+        private string? _kind;
+        private BoundingBoxUV? _frame;
+        private List<Viewport> _ports = [];
+        private bool _skipViews, _done;
+
+        public readonly List<SubmissionFormat.Sheet> Result = [];
+
+        /// <summary>Sheets taken from an earlier check of the unchanged model (none read again).</summary>
+        public int Reused { get; private set; }
+
+        /// <summary>How far it got, for the job's progress line.</summary>
+        public string Progress => _all is null ? "listing the sheets" : $"sheet {Math.Min(_si + 1, _all.Count)} of {_all.Count}";
+
+        public Reader(Document doc, IReadOnlyCollection<int> berths, long overallMs = long.MaxValue)
         {
-            var sheet = new SubmissionFormat.Sheet { Number = s.SheetNumber ?? "", Name = s.Name ?? "" };
-            result.Add(sheet);
-            if (SubmissionFormat.Parse(sheet.Number) is not { } at || (at.Berth > 0 && berths.Count > 0 && !berths.Contains(at.Berth))) continue;
+            _doc = doc;
+            _berths = berths;
+            _overallMs = overallMs;
+            _model = Checks.ModelKey(doc);
+            _keyBefore = KeyNow(doc);
+            _reused = Kept.Find(_model, _keyBefore, DateTime.Now);
+        }
+
+        private static string? KeyNow(Document doc) => IssueGateReuse.Key(Checks.ModelKey(doc), Revit.ChangeTracker.Version(doc), ToolName, []);
+
+        /// <summary>Reads for about <paramref name="budgetMs"/> (one piece at least); true when everything is read.</summary>
+        public bool Step(int budgetMs)
+        {
+            if (_done) return true;
+            var step = System.Diagnostics.Stopwatch.StartNew();
+            do
+            {
+                if (!Piece())
+                {
+                    _done = true;
+                    // Kept only when nothing changed while it read: what it read may be out of date otherwise.
+                    Kept.Keep(_model, _keyBefore, KeyNow(_doc), _readInFull, DateTime.Now);
+                    return true;
+                }
+            }
+            while (step.ElapsedMilliseconds < budgetMs);
+            return false;
+        }
+
+        private bool Late => _clock.ElapsedMilliseconds > _overallMs;
+
+        /// <summary>One piece: the model's lists, the start of a sheet, or one view on it. False when nothing is left.</summary>
+        private bool Piece()
+        {
+            if (_all is null)
+            {
+                _all = new FilteredElementCollector(_doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => !s.IsPlaceholder).ToList();
+                return true;
+            }
+            if (_sheet is not null && !_skipViews && _pi < _ports.Count)
+            {
+                var port = _ports[_pi++];
+                try { View(port); }
+                catch (Autodesk.Revit.Exceptions.InvalidObjectException) { /* deleted between steps: the model changed, nothing is kept */ }
+                return true;
+            }
+            if (_sheet is not null)
+            {
+                _sheet.Cited = _sheet.Cited.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (!_skipViews && SubmissionFormat.Parse(_sheet.Number) is { } read && (read.Berth == 0 || _berths.Count == 0 || _berths.Contains(read.Berth))
+                    && !_sheet.Views.Any(v => v.NotJudged))
+                    _readInFull.Add(_sheet);
+                _sheet = null;
+            }
+            if (++_si >= _all.Count) return false;
+            try { BeginSheet(_all[_si]); }
+            catch (Autodesk.Revit.Exceptions.InvalidObjectException) { _sheet = null; }
+            return true;
+        }
+
+        private void BeginSheet(ViewSheet s)
+        {
+            _s = s;
+            _pi = 0;
+            _ports = [];
+            _skipViews = true;
+            var number = s.SheetNumber ?? "";
+            if (SubmissionFormat.Parse(number) is { } at && (at.Berth == 0 || _berths.Count == 0 || _berths.Contains(at.Berth))
+                && _reused.TryGetValue(number, out var earlier))
+            {
+                Result.Add(earlier);
+                Reused++;
+                return;
+            }
+            var sheet = new SubmissionFormat.Sheet { Number = number, Name = s.Name ?? "" };
+            Result.Add(sheet);
+            _sheet = sheet;
+            if (SubmissionFormat.Parse(sheet.Number) is not { } parsed || (parsed.Berth > 0 && _berths.Count > 0 && !_berths.Contains(parsed.Berth))) return;
+            _index ??= new Index(_doc);
+            _at = parsed;
+            _skipViews = false;
             sheet.IssueDate = s.get_Parameter(BuiltInParameter.SHEET_ISSUE_DATE)?.AsString() ?? "";
-            sheet.Schedules = index.Schedules[s.Id.Value].Select(i => doc.GetElement(i.ScheduleId)?.Name ?? "").Where(n => n.Length > 0).ToList();
-            Notes(index.Notes[s.Id.Value], sheet);
-            KeyPlan(doc, index, s, sheet);
+            sheet.Schedules = _index.Schedules[s.Id.Value].Select(i => _doc.GetElement(i.ScheduleId)?.Name ?? "").Where(n => n.Length > 0).ToList();
+            Notes(_index.Notes[s.Id.Value], sheet);
+            KeyPlan(_doc, _index, s, sheet);
             // The general sheets (berth 00) are read for their notes and dimensions only: the format has no rule for their views.
-            var kind = at.Berth > 0 ? SubmissionFormat.KindOf(at.Series, sheet.Name)?.Key : null;
+            _kind = parsed.Berth > 0 ? SubmissionFormat.KindOf(parsed.Series, sheet.Name)?.Key : null;
             // Past the time for drawing views, a sheet's views keep their title and scale only: asking a sheet for its
             // outline or a viewport for its box also makes Revit draw what it has not drawn yet.
-            var frame = clock.ElapsedMilliseconds > budgetMs ? null : s.Outline;
-            foreach (var port in index.Ports[s.Id.Value])
-            {
-                if (doc.GetElement(port.ViewId) is not View view || view.ViewType == ViewType.Legend) continue;
-                var title = view.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.AsString();
-                var placed = new SubmissionFormat.PlacedView { Title = string.IsNullOrWhiteSpace(title) ? view.Name : title!, Scale = view.Scale };
-                sheet.Views.Add(placed);
-                // A key plan placed as a view is not a drawing of the sheet: nothing more is read in it.
-                if (IsKeyPlan(view)) continue;
-                if (frame is null || clock.ElapsedMilliseconds > budgetMs) { placed.NotJudged = true; continue; }
-                try
-                {
-                    var box = port.GetBoxOutline();
-                    const double slack = 0.02; // about 6 mm on paper
-                    placed.OffSheet = (box.MinimumPoint.X < frame.Min.U - slack || box.MinimumPoint.Y < frame.Min.V - slack
-                                                         || box.MaximumPoint.X > frame.Max.U + slack || box.MaximumPoint.Y > frame.Max.V + slack);
-                    if (placed.OffSheet) placed.OffSheetAroundOnly = CropOnSheet(view, port, frame, slack);
-                }
-                catch (Autodesk.Revit.Exceptions.ApplicationException) { /* a viewport with no box: not judged */ }
-                // A dependent view (one part of a plan) owns no annotation: its tags, notes and dimensions belong to its
-                // primary view, and the ones inside its crop are its own.
-                var owner = view.GetPrimaryViewId() is { } primary && primary != ElementId.InvalidElementId ? primary : view.Id;
-                var here = owner == view.Id ? _ => true : InCrop(view);
-                Notes(index.Notes[owner.Value].Where(x => here(x)), sheet);
-                sheet.TypedDimensions += TypedDimensions(index.Dimensions[owner.Value].Where(x => here(x)));
-                if (at.Berth == 0) continue;
-                // Asking a view what it shows is slow in a big model: once per plan for its matchlines, and once per tagged
-                // category on a piles plan. Tags, notes and dimensions come from the model's lists by their view.
-                var plan = view.ViewType is ViewType.FloorPlan or ViewType.EngineeringPlan or ViewType.CeilingPlan or ViewType.AreaPlan;
-                var shown = plan && index.Matchlines.Count > 0
-                    ? new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_Matchline).WhereElementIsNotElementType().ToElementIds().Select(i => i.Value).ToHashSet()
-                    : [];
-                Tags(doc, index, index.Tags[owner.Value].Where(x => here(x)), view, placed, kind == "piles", shown);
-                if (plan) placed.MatchlinesPastCrop = MatchlinesPastCrop(doc, index, view, shown);
-            }
-            sheet.Cited = sheet.Cited.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            _frame = Late ? null : s.Outline;
+            _ports = _index.Ports[s.Id.Value].ToList();
         }
-        return result;
+
+        private void View(Viewport port)
+        {
+            var doc = _doc;
+            var index = _index!;
+            var sheet = _sheet!;
+            if (doc.GetElement(port.ViewId) is not View view || view.ViewType == ViewType.Legend) return;
+            var title = view.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.AsString();
+            var placed = new SubmissionFormat.PlacedView { Title = string.IsNullOrWhiteSpace(title) ? view.Name : title!, Scale = view.Scale };
+            sheet.Views.Add(placed);
+            // A key plan placed as a view is not a drawing of the sheet: nothing more is read in it.
+            if (IsKeyPlan(view)) return;
+            if (_frame is not { } frame || Late) { placed.NotJudged = true; return; }
+            try
+            {
+                var box = port.GetBoxOutline();
+                const double slack = 0.02; // about 6 mm on paper
+                placed.OffSheet = (box.MinimumPoint.X < frame.Min.U - slack || box.MinimumPoint.Y < frame.Min.V - slack
+                                                     || box.MaximumPoint.X > frame.Max.U + slack || box.MaximumPoint.Y > frame.Max.V + slack);
+                if (placed.OffSheet) placed.OffSheetAroundOnly = CropOnSheet(view, port, frame, slack);
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException) { /* a viewport with no box: not judged */ }
+            // A dependent view (one part of a plan) owns no annotation: its tags, notes and dimensions belong to its
+            // primary view, and the ones inside its crop are its own.
+            var owner = view.GetPrimaryViewId() is { } primary && primary != ElementId.InvalidElementId ? primary : view.Id;
+            var here = owner == view.Id ? _ => true : InCrop(view);
+            Notes(index.Notes[owner.Value].Where(x => here(x)), sheet);
+            sheet.TypedDimensions += TypedDimensions(index.Dimensions[owner.Value].Where(x => here(x)));
+            if (_at.Berth == 0) return;
+            // Asking a view what it shows is slow in a big model: once per plan for its matchlines, and once per tagged
+            // category on a piles plan. Tags, notes and dimensions come from the model's lists by their view.
+            var plan = view.ViewType is ViewType.FloorPlan or ViewType.EngineeringPlan or ViewType.CeilingPlan or ViewType.AreaPlan;
+            var shown = plan && index.Matchlines.Count > 0
+                ? new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_Matchline).WhereElementIsNotElementType().ToElementIds().Select(i => i.Value).ToHashSet()
+                : [];
+            Tags(doc, index, index.Tags[owner.Value].Where(x => here(x)), view, placed, _kind == "piles", shown);
+            if (plan) placed.MatchlinesPastCrop = MatchlinesPastCrop(doc, index, view, shown);
+        }
+    }
+
+    /// <summary>
+    /// Sheets read in full by a check, per model, while the model is unchanged (the key holds ChangeTracker's version), for
+    /// any later check on this Revit: two hours at most, like the issue check's kept results.
+    /// </summary>
+    internal static readonly SubmissionFormatKept Kept = new();
+
+    /// <summary>
+    /// The chat's check as a job's continuation: every step its own Revit API call of about <see cref="IssueGate.StepBudgetMs"/>
+    /// (one view at least), named as the running call so a freeze in it is put down to submission_format. Null when
+    /// <paramref name="stopping"/> said stop between steps.
+    /// </summary>
+    internal static async Task<Reader?> ReadInSteps(IReadOnlyCollection<int> berths, Func<bool> stopping, string tool = ToolName)
+    {
+        T Named<T>(UIApplication app, Func<T> work)
+        {
+            Revit.RunningCall.Begin("the chat", tool, app.ActiveUIDocument?.Document?.Title, null);
+            try { return work(); }
+            finally { Revit.RunningCall.End(); }
+        }
+        string? model = null;
+        var reader = await App.Dispatcher.InvokeAsync(app => Named(app, () =>
+        {
+            var doc = app.ActiveUIDocument?.Document ?? throw new InvalidOperationException("No model is open in Revit any more.");
+            model = Checks.ModelKey(doc);
+            return new Reader(doc, berths);
+        })).ConfigureAwait(false);
+        for (var done = false; !done;)
+        {
+            if (stopping()) return null;
+            done = await App.Dispatcher.InvokeAsync(app => Named(app, () =>
+            {
+                if (app.ActiveUIDocument?.Document is not { } doc || Checks.ModelKey(doc) != model)
+                    throw new InvalidOperationException("Another model is active in Revit now; check again on it.");
+                var finished = reader.Step(IssueGate.StepBudgetMs);
+                Bridge.Jobs.Report($"Format check: {reader.Progress}");
+                return finished;
+            })).ConfigureAwait(false);
+        }
+        return reader;
     }
 
     /// <summary>The model's annotations by the view that owns them, read once: asking each view for them is far slower.</summary>
