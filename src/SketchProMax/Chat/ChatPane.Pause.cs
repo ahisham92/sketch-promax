@@ -114,6 +114,25 @@ internal sealed partial class ChatPane
         AutomationProperties.SetHelpText(_pausePill, tip);
     }
 
+    /// <summary>
+    /// chat_jobs pause / continue (the main chat, or a Claude outside Revit): Pause all or Continue, as if the button was
+    /// pressed. Any thread; needs nothing from Revit. What happens, in a line; null when no chat is open.
+    /// </summary>
+    public static string? PauseFromCall(bool pause, string who)
+    {
+        if (_instance is not { } pane) return null;
+        var on = JobPause.On;
+        pane.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            Tools.ActivityLog.Note(pause ? "jobs_pause_asked" : "jobs_continue_asked", who);
+            if (pause && !JobPause.On) pane.PauseAll(JobPause.ForUser);
+            else if (!pause && JobPause.On) pane.ContinueAll(byUser: true);
+        }));
+        return pause
+            ? on ? "The jobs were already paused." : "Pausing: each job stops as soon as its current step in Revit is done, and nothing new starts. Call continue to carry on."
+            : on ? "Carrying on: the paused jobs pick up from where they stopped." : "The jobs weren't paused.";
+    }
+
     /// <summary>For the update window's "Pause jobs and update now": true when jobs are working or waiting to start.</summary>
     public static bool JobsWorking => _instance is { } pane && pane.Sessions.Any(s => s.Runs.Count > 0 || (s.Board?.OpenCount ?? 0) > 0);
 

@@ -46,6 +46,17 @@ internal static class JobPause
     /// </summary>
     public static readonly TimeSpan UpdateHoldMax = TimeSpan.FromMinutes(20);
 
+    /// <summary>
+    /// How long a newer version waits for the jobs at work to finish before it pauses them by itself at the end of their
+    /// current step (bug 182, the owner: finding a moment to update took 15+ minutes). They carry on by themselves once
+    /// it is in (<see cref="CarryOn"/>), from where they stopped.
+    /// </summary>
+    public static readonly TimeSpan UpdatePauseAfter = TimeSpan.FromMinutes(3);
+
+    /// <summary>True when a newer version that has waited since <paramref name="heldSince"/> pauses the jobs at work now.</summary>
+    public static bool UpdatePausesNow(bool paused, int atWork, DateTime heldSince, DateTime now) =>
+        !paused && atWork > 0 && heldSince != default && now - heldSince >= UpdatePauseAfter;
+
     public enum HoldGoes { Wait, Gone, GaveUp }
 
     /// <summary>

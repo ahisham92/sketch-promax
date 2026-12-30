@@ -106,8 +106,11 @@ internal static class JobCutOffTests
         var jobs = Read("src/SketchProMax/Chat/ChatPane.Jobs.cs");
         var tick = jobs.Substring(jobs.IndexOf("private void UpdateTick(JobBoard board)", StringComparison.Ordinal));
         tick = tick.Substring(0, tick.IndexOf("\n    }\n", StringComparison.Ordinal));
-        check("update waits: a newer version never pauses the jobs at work by itself (only Pause jobs and update now does)",
-            !tick.Contains("PauseAll(") && tick.Contains("_s.UpdateHold = ready;"), "");
+        // Bug 182 changed this: the jobs at work are paused for an update only after it waited JobPause.UpdatePauseAfter,
+        // at the end of their current step, and for the update only (they carry on by themselves once it is in).
+        check("update waits: a newer version pauses the jobs at work only after waiting, and only for the update",
+            tick.Contains("_s.UpdateHold = ready;") && tick.Contains("JobPause.UpdatePausesNow(") && !tick.Contains("PauseAll(JobPause.ForUser")
+            && tick.Split("PauseAll(").Length == 2 && tick.Contains("PauseAll(JobPause.ForUpdate)"), "");
         check("update waits: the pane checks a held update every minute, also with no job at work", Read("src/SketchProMax/Chat/ChatPane.cs").Contains("UpdateHoldCheckAll()"), "");
         var endRuns = jobs.Substring(jobs.IndexOf("private void EndRuns(string why", StringComparison.Ordinal));
         endRuns = endRuns.Substring(0, endRuns.IndexOf("\n    }\n", StringComparison.Ordinal));
