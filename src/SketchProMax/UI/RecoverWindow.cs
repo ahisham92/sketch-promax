@@ -39,9 +39,49 @@ internal sealed class RecoverWindow : System.Windows.Window
             _open.Closed += (_, _) => _open = null;
             _open.Show();
         }
+        if (file is not null) _open._offered = file;
         if (!_open._busy) _ = _open.Fill(file);
         _open.Activate();
         return Autodesk.Revit.UI.Result.Succeeded;
+    }
+
+    /// <summary>The change file this window was opened on after a crash or an unsaved close, if any.</summary>
+    private string? _offered;
+
+    private static string ReopenPath => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "SketchProMax", "logs", $"lifeline-reopen-{System.Diagnostics.Process.GetCurrentProcess().Id}.txt");
+
+    /// <summary>
+    /// An update takes over this Revit window (App.StopCore): this core's Lifeline window can't reach Revit any more (its
+    /// Replay failed with "Sketch ProMax is not running in this Revit window", 30 Dec 2026, bug 171), so it is closed and
+    /// the new core opens it again on the same file (<see cref="ReopenAfterUpdate"/>). Nothing is replayed by itself.
+    /// </summary>
+    internal static void HandOver()
+    {
+        var window = _open;
+        if (window is null) return;
+        try
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(ReopenPath)!);
+            System.IO.File.WriteAllText(ReopenPath, window._offered ?? "");
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+        try { window._stop?.Cancel(); window.Close(); } catch (Exception) { }
+        _open = null;
+    }
+
+    /// <summary>At a core's start: the Lifeline window the core before it had open in this Revit window opens again here.</summary>
+    internal static void ReopenAfterUpdate()
+    {
+        string file;
+        try
+        {
+            if (!System.IO.File.Exists(ReopenPath)) return;
+            file = System.IO.File.ReadAllText(ReopenPath).Trim();
+            System.IO.File.Delete(ReopenPath);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { return; }
+        App.Dispatcher.Later(() => Show(file.Length > 0 && System.IO.File.Exists(file) ? file : null));
     }
 
     private RecoverWindow()

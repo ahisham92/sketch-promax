@@ -38,7 +38,12 @@ internal static class CrashedCode
         public string Tool { get; set; } = "";
         public string Time { get; set; } = "";
         public string Model { get; set; } = "";
+        /// <summary>The views a non-code call named when Revit closed during it (bug 171); empty for code.</summary>
+        public List<long> Views { get; set; } = new();
     }
+
+    /// <summary>How long a view Revit closed on stays held for the chat: three days.</summary>
+    internal static readonly TimeSpan ViewKeepFor = TimeSpan.FromDays(3);
 
     /// <summary>The tools whose "code" argument is C# run in Revit.</summary>
     internal static bool IsCodeTool(string tool) => tool is "run_revit_code" or "run_revit_query_code";
@@ -70,6 +75,17 @@ internal static class CrashedCode
                           ? " That code will be refused if it is sent again: do the work in smaller filtered steps (one category or class, " +
                             "one view or a few schedules per call) or with a dedicated tool, and tell the user Revit closed during it."
                           : " Tell the user Revit closed during it before doing it again."));
+            var views = IsCodeTool(entry.Tool) ? new List<long>() : ViewGuard.ViewIds(entry.Arguments);
+            if (views.Count > 0)
+            {
+                Notes.Add($"Revit closed while {entry.Tool} was changing view{(views.Count == 1 ? "" : "s")} {string.Join(", ", views)}. " +
+                          "Don't go back to " + (views.Count == 1 ? "that view" : "those views") + " by yourself: calls that change " +
+                          (views.Count == 1 ? "it" : "them") + " are held. List what was left there for the user, and carry on with other views.");
+                var saved = Load();
+                saved.Add(new Crash { Key = "views:" + entry.Tool, Tool = entry.Tool, Time = entry.Time, Model = entry.Model, Views = views });
+                if (saved.Count > 200) saved.RemoveRange(0, saved.Count - 200);
+                Save(saved);
+            }
             if (!IsCodeTool(entry.Tool) || entry.CodeKey.Length == 0) return;
             var list = Load();
             if (list.All(c => c.Key != entry.CodeKey))
@@ -103,6 +119,31 @@ internal static class CrashedCode
                ". Don't send it again. Split the work into smaller filtered steps (one category or class with OfCategory/OfClass, " +
                "one view, or a few schedules per call), or use a tool with no code: find_in_views (text, tags and other annotation " +
                "in views and sheets) or element_readback (one element's parameters).";
+    }
+
+    /// <summary>
+    /// A call that changes a view Revit closed on while a tool was changing it (bug 171): why it is held. Jobs don't go back
+    /// there by themselves after the restart; <c>user_asked_retry: true</c> (the user asked in words) runs it. null: run it.
+    /// </summary>
+    public static string? ViewRefusal(string tool, string model, IReadOnlyDictionary<string, JsonElement>? args, string code, DateTime? now = null)
+    {
+        if (args is not null && args.TryGetValue("user_asked_retry", out var u) && u.ValueKind == JsonValueKind.True) return null;
+        var views = ViewGuard.ViewIds(args);
+        if (views.Count == 0 && code.Length == 0) return null;
+        var at = now ?? DateTime.Now;
+        List<Crash> crashes;
+        lock (Gate) crashes = Load().Where(c => c.Views.Count > 0 && (c.Model.Length == 0 || c.Model == model)).ToList();
+        foreach (var c in crashes)
+        {
+            if (DateTime.TryParse(c.Time, out var when) && at - when > ViewKeepFor) continue;
+            var hit = c.Views.FirstOrDefault(v => views.Contains(v) || code.Length > 0 && Regex.IsMatch(code, $@"\b{v}\b"));
+            if (hit == 0) continue;
+            return $"Not run: Revit closed on {c.Time} while {c.Tool} was changing view {hit}" + (c.Model.Length > 0 ? $" ('{c.Model}')" : "") +
+                   ". Don't go back to that view by yourself. Leave it, list what is still missing there for the user, tell them Revit " +
+                   "closed while working on it, and carry on with other views. Only if the user asks in words to try that view again, " +
+                   "send this call again and add user_asked_retry: true.";
+        }
+        return null;
     }
 
     // A collector of every element or every type with nothing that narrows it.
