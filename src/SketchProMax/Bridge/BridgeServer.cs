@@ -729,8 +729,8 @@ public sealed class BridgeServer
             entered = true;
             if (!Revit.AutoSync.MaybeDue()) return null;
             var started = DateTime.UtcNow;
-            // Not in the middle of the user's work either: a sync holds Revit 10-30 s (Revit.GiveWay, bug 180).
-            while (Jobs.Running is not null || _dispatcher.IsRunning || Revit.GiveWay.Now())
+            // Not while the user is using Revit either: a sync holds Revit 10-30 s and can't be cut short (Revit.GiveWay, bug 180).
+            while (Jobs.Running is not null || _dispatcher.IsRunning || Revit.GiveWay.Present())
             {
                 if (DateTime.UtcNow - started > TurnWait) return null;
                 await Task.Delay(200, ct).ConfigureAwait(false);
@@ -801,7 +801,7 @@ public sealed class BridgeServer
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                // The user works in Revit: no job call starts until they pause (Revit.GiveWay, bug 180).
+                // The user answers in the chat or changes the model by hand: no job call starts until they pause (Revit.GiveWay, bug 180).
                 var userFirst = Revit.GiveWay.Now();
                 if (userFirst && !givingWay)
                 {

@@ -64,6 +64,24 @@ internal static class SwitchGate
         catch (Exception) { return null; }
     }
 
+    /// <summary>The titles of the contextual ribbon tabs showing now ("Modify | Place Wall"); empty when none or unreadable. Revit's thread.</summary>
+    internal static List<string> ContextualTabTitles()
+    {
+        var titles = new List<string>();
+        try
+        {
+            if (App.Ui is { } ui && !ui.CheckAccess()) return titles;
+            var manager = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "AdWindows")?.GetType("Autodesk.Windows.ComponentManager");
+            var ribbon = manager?.GetProperty("Ribbon", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+            if (Get(ribbon, "Tabs") is not IEnumerable tabs) return titles;
+            foreach (var tab in tabs)
+                if (tab is not null && Get(tab, "IsContextualTab") is true && Get(tab, "IsVisible") is true)
+                    titles.Add(Get(tab, "Title") as string ?? Get(tab, "Name") as string ?? "");
+        }
+        catch (Exception) { /* none */ }
+        return titles;
+    }
+
     private static object? Get(object? target, string property)
     {
         if (target is null) return null;

@@ -4,8 +4,9 @@ using SketchProMax.Tools;
 namespace SketchProMax.Revit;
 
 /// <summary>
-/// The jobs give way to the user working in Revit (<see cref="GiveWayMath"/>): Settings › Chat, on by default. Any thread;
-/// only Win32 reads that never send a message to Revit's thread (GetLastInputInfo, GetForegroundWindow).
+/// The jobs give way to the user answering in the chat or changing the model (<see cref="GiveWayMath"/>): Settings › Chat,
+/// on by default. Any thread; only Win32 reads that never send a message to Revit's thread (GetLastInputInfo,
+/// GetForegroundWindow) and flags set on Revit's thread (chat input, the ribbon at idle moments).
 /// </summary>
 internal static class GiveWay
 {
@@ -30,10 +31,52 @@ internal static class GiveWay
         catch (Exception) { /* keeps the last value */ }
     }
 
-    /// <summary>True while the user works in Revit: the jobs' next calls wait.</summary>
+    private static int _chatAt = Environment.TickCount - 600_000, _editingAt = Environment.TickCount - 600_000, _lookedAt;
+    private static volatile bool _editing, _hooked;
+
+    /// <summary>The user typed, clicked or scrolled in the chat (its pane or a job window). Revit's thread.</summary>
+    public static void ChatTouched() => _chatAt = Environment.TickCount;
+
+    /// <summary>At Revit's idle moments: whether a model-changing command's ribbon tab shows (read twice a second).</summary>
+    public static void Start()
+    {
+        if (_hooked) return;
+        _hooked = true;
+        RevitDispatcher.Idle += OnIdle;
+    }
+
+    public static void Stop()
+    {
+        if (!_hooked) return;
+        _hooked = false;
+        RevitDispatcher.Idle -= OnIdle;
+    }
+
+    private static void OnIdle(Autodesk.Revit.UI.UIApplication app)
+    {
+        var now = Environment.TickCount;
+        if (unchecked(now - _lookedAt) < 500) return;
+        _lookedAt = now;
+        _editing = SwitchGate.ContextualTabTitles().Any(GiveWayMath.EditingTab);
+        if (_editing) _editingAt = now;
+    }
+
+    /// <summary>A model-changing command was open at Revit's last idle moments (a second's grace: Idling pauses inside some).</summary>
+    private static bool Editing => _editing || unchecked(Environment.TickCount - _editingAt) < 1500;
+
+    private static TimeSpan SinceChat => TimeSpan.FromMilliseconds(unchecked(Environment.TickCount - _chatAt));
+
+    /// <summary>True while the user answers in the chat or changes the model by hand: no job step starts.</summary>
     public static bool Now()
     {
-        try { return GiveWayMath.Working(On, SwitchGate.RevitInFront(), SwitchGate.SinceInput()); }
+        try { return GiveWayMath.Holding(On, SinceChat, Editing, SwitchGate.RevitInFront(), SwitchGate.SinceInput()); }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>True while the user is using Revit at all: auto sync (which can't be cut short) waits.</summary>
+    public static bool Present()
+    {
+        try { return On && GiveWayMath.Present(SwitchGate.RevitInFront(), SwitchGate.SinceInput()); }
         catch (Exception) { return false; }
     }
 
@@ -58,7 +101,7 @@ internal static class GiveWay
     /// </summary>
     public static bool LeaveRest(TimeSpan ran)
     {
-        try { return Bridge.Jobs.Running is { Owner: not null } && GiveWayMath.LeaveRest(On, SwitchGate.RevitInFront(), SwitchGate.SinceInput(), ran); }
+        try { return Bridge.Jobs.Running is { Owner: not null } && GiveWayMath.LeaveRest(On, Now(), SwitchGate.RevitInFront(), SwitchGate.SinceInput(), ran); }
         catch (Exception) { return false; }
     }
 
