@@ -565,6 +565,8 @@ public sealed class BridgeServer
                 RunningCall.Begin(fromChat ? "the chat" : "Claude", tool.Name, app.ActiveUIDocument.Document.Title, args);
                 Revit.UnattendedDialogs.BeginCall(app.ActiveUIDocument.Document, Revit.UnattendedDialogs.Who(jobKey));
                 ToolResult result;
+                // A parallel job's step leaves no view open and says what it changed (bug 191).
+                var views = Revit.JobViews.Start(app, jobKey is not null && !Chat.JobBoard.IsChatKey(jobKey));
                 try
                 {
                     result = FailureGuard.Run(() =>
@@ -576,6 +578,7 @@ public sealed class BridgeServer
                     });
                 }
                 finally { RunningCall.End(); }
+                result = Revit.JobViews.End(app, views, tool, result);
                 if (tool.ModifiesModel && result.IsError)
                 {
                     var errors = FailureGuard.LastErrors.Concat(result.Text.Split('\n').Where(l => ViewGuard.KindOf(l) is not null)).ToList();

@@ -46,7 +46,9 @@ public abstract class RevitCodeToolBase : IRevitTool
         $"keep each call short: a call still running after {CapSeconds} s (a job's read while the user is at Revit: 40 s) is stopped at its next loop step; a change keeps what it finished " +
         "up to there (log.AppendLine each item as it is done, so you know what is left) and a query is rolled back; the same code is not run " +
         "again unchanged after that. Tags in a big parent plan: create each through the dependent (part) view whose crop shows the element " +
-        "(tags made in a whole-quay parent took 30-150 s each, through its part view about 6 s, same drawing). Do big work in batches (for example 50 to 200 elements per call), one call after another, each one quick. log.AppendLine " +
+        "(tags made in a whole-quay parent took 30-150 s each, through its part view about 6 s, same drawing). Do big work in batches (for example 50 to 200 elements per call), one call after another, each one quick. " +
+        "Never open or activate a view (uidoc.ActiveView, RequestViewChange, ShowElements) to read, change or picture it: the API works on any view, " +
+        "and every open view is redrawn after every change (7-17 s for one big sheet); a view a job step opens is closed when the step ends. log.AppendLine " +
         "progress or partial results: wait_for_job shows the end of the log while it runs, and the log comes back even if the code stops " +
         "early. A call that runs past about 45 s returns 'still running as job N'; collect the result with wait_for_job.";
 
