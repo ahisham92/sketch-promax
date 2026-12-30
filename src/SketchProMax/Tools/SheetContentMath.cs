@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace SketchProMax.Tools;
 
-/// <summary>The Revit-free part of <see cref="SheetContent"/>: names with the berth taken out, and gaps as the format check's lines (bug 182).</summary>
+/// <summary>The Revit-free part of <see cref="SheetContent"/>: names with the berth taken out, and gaps as the format check's lines (bug 183).</summary>
 internal static class SheetContentMath
 {
     /// <summary>A view or schedule name with its berth taken out, so the same view of two berths has one name.</summary>

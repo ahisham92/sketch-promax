@@ -4,7 +4,7 @@ using Autodesk.Revit.UI;
 namespace SketchProMax.Tools;
 
 /// <summary>
-/// The model side of finding what a berth lacks against the other berths (bug 182): every berth's elements (by the
+/// The model side of finding what a berth lacks against the other berths (bug 183): every berth's elements (by the
 /// "Berth Number" parameter) and every berth sheet's annotations, read once in short steps and kept per model
 /// (BerthCompleteness.Ledger); later runs read only what changed since (ChangeTracker.TakeFor). The owner, 30 Dec 2026:
 /// "we need finding gaps to be easy as well, we take so long to find a gap given that doing things are very slow".

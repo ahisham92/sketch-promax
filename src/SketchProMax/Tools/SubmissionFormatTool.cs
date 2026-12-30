@@ -92,7 +92,7 @@ public sealed class SubmissionFormatTool : IRevitTool
         {
             var reader = await ReadInSteps(berths, () => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
             if (reader is null) return ToolResult.Error($"{CancelPoint.Stopped}. The format check did not finish.");
-            // One more short read: each berth's elements and sheets against the other berths' (bug 182); kept while the model is unchanged.
+            // One more short read: each berth's elements and sheets against the other berths' (bug 183); kept while the model is unchanged.
             var contents = await CompleteInStep(() => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
             return Checked(reader.Result, berths, reader.Reused, from, contents);
         }
@@ -107,7 +107,7 @@ public sealed class SubmissionFormatTool : IRevitTool
         }
     }
 
-    /// <summary>What the berths have in the model and on their sheets, for comparing berths (bug 182).</summary>
+    /// <summary>What the berths have in the model and on their sheets, for comparing berths (bug 183).</summary>
     internal sealed record Contents(List<BerthCompleteness.Berth> Model, List<BerthCompleteness.Berth> Sheets, Dictionary<(int Berth, int Series), string> Numbers)
     {
         /// <summary>The checked berths' gaps against the other berths, as the format check's lines.</summary>
@@ -142,7 +142,7 @@ public sealed class SubmissionFormatTool : IRevitTool
         var issues = SubmissionFormat.Check(sheets, berths);
         var pending = sheets.Sum(s => s.Views.Count(v => v.NotJudged));
         var checkedBerths = (berths.Count > 0 ? berths : sheets.Select(s => SubmissionFormat.Parse(s.Number)?.Berth ?? 0).Where(b => b > 0).Distinct().ToList()).OrderBy(b => b).ToList();
-        // What a berth lacks against the other berths, in the model and on its sheets (bug 182: two berths with no blinding at all).
+        // What a berth lacks against the other berths, in the model and on its sheets (bug 183: two berths with no blinding at all).
         var gaps = contents?.Issues(checkedBerths) ?? [];
         issues.AddRange(gaps);
         var matrix = SubmissionFormat.Matrix(issues);

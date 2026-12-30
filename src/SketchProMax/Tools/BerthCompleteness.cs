@@ -1,7 +1,7 @@
 namespace SketchProMax.Tools;
 
 /// <summary>
-/// Does each berth of a submission have the kinds of elements the other berths of the model have (bug 182)? On 30 Dec
+/// Does each berth of a submission have the kinds of elements the other berths of the model have (bug 183)? On 30 Dec
 /// 2026 two berths of a port model had no blinding floors at all, while each of the other eight had 33 or more, and no
 /// check noticed; the owner did. Each berth's elements are counted by category and type (the berth from the elements'
 /// berth parameter) and compared with the other berths of the same model, per metre of berth length: a type that most
@@ -65,7 +65,7 @@ internal static class BerthCompleteness
                     $"{having.Count} of {others.Count} other berths have {(counts.Min() == counts.Max() ? counts.Min().ToString() : $"{counts.Min()}-{counts.Max()}")}",
                     missing ? "missing: the other berths have these and this one has none" : "far too few for what the other berths have"));
             }
-            // Where things stand: the same types spaced and set back as on the other berths (bug 182: tie-downs, crane items).
+            // Where things stand: the same types spaced and set back as on the other berths (bug 183: tie-downs, crane items).
             foreach (var pair in b.Layout ?? new Dictionary<string, (double SpacingMm, double OffsetMm)>())
             {
                 var (kind, mine) = (pair.Key, pair.Value);
@@ -133,7 +133,7 @@ internal static class BerthCompleteness
     public sealed record Note(long Owner, string What);
 
     /// <summary>
-    /// Every berth's elements and every sheet's annotations by id, kept between runs (bug 182: finding what a berth lacks
+    /// Every berth's elements and every sheet's annotations by id, kept between runs (bug 183: finding what a berth lacks
     /// must be quick). A run reads only the elements that changed since the last (ChangeTracker.TakeFor) and sets them here.
     /// </summary>
     public sealed class Ledger

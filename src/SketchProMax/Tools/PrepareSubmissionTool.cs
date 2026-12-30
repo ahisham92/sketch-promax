@@ -98,7 +98,7 @@ public sealed class PrepareSubmissionTool : IRevitTool
                 }
                 var rows = SubmissionPlan.Progress(run, null);
                 var rest = SubmissionPlan.Order(run).Where(b => b != run.First && !SubmissionPlan.BerthDone(rows, b)).ToList();
-                // At the start: what each berth lacks against the other berths of the model (bug 182), so it goes into the
+                // At the start: what each berth lacks against the other berths of the model (bug 183), so it goes into the
                 // berth's job from the first step and no one has to remind it. Read in short steps from the chat; every berth's
                 // list is kept, and later runs read only what changed.
                 if (Bridge.Jobs.CanContinue(Name) is { } planJob)
@@ -210,7 +210,7 @@ public sealed class PrepareSubmissionTool : IRevitTool
         if (sheets is not null)
         {
             issues = SubmissionFormat.Check(sheets, list);
-            // At the end too: nothing the other berths have may be missing (bug 182).
+            // At the end too: nothing the other berths have may be missing (bug 183).
             if (contents is not null) issues.AddRange(contents.Issues(list));
             foreach (var s in sheets.Where(s => s.Views.Any(v => v.NotJudged)))
                 if (SubmissionFormat.Parse(s.Number) is { Berth: > 0 } at) notRead.Add(at.Berth);

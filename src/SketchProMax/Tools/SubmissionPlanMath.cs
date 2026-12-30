@@ -25,7 +25,7 @@ internal static class SubmissionPlan
     public static readonly Stage[] Stages =
     [
         new("model", "Model complete against the other berths", ["Model"],
-            "Before the drawings: everything the other berths of the model have, this berth has too (bug 182). The plan's " +
+            "Before the drawings: everything the other berths of the model have, this berth has too (bug 183). The plan's " +
             "modelGaps and submission_format (action=check) list each kind of element this berth lacks or has far too few " +
             "of for its length (blinding, cement stabilised sand, tie-downs, crane rail items, fenders, ladders...), and items " +
             "spaced or set back differently. Model each from a finished berth (copy and adapt), or note why this berth differs.",
@@ -134,7 +134,7 @@ internal static class SubmissionPlan
     // ---- The jobs ------------------------------------------------------------------------------------------------------
 
     /// <summary>The whole task of the job for <paramref name="berth"/> (it doesn't see the chat).</summary>
-    /// <summary>The lines of a berth's job task that list what it lacks against the other berths (bug 182); "" when nothing.</summary>
+    /// <summary>The lines of a berth's job task that list what it lacks against the other berths (bug 183); "" when nothing.</summary>
     public static string GapsText(IEnumerable<SubmissionFormat.Issue> gaps, int berth)
     {
         var mine = gaps.Where(g => BerthOf(g) == berth).ToList();

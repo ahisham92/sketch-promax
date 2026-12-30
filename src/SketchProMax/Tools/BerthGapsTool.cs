@@ -3,7 +3,7 @@ using Autodesk.Revit.UI;
 namespace SketchProMax.Tools;
 
 /// <summary>
-/// berth_gaps: what each berth lacks against the other berths of the model, in one call with no code (bug 182). Every
+/// berth_gaps: what each berth lacks against the other berths of the model, in one call with no code (bug 183). Every
 /// berth's list is kept; a later call reads only what changed since. Returns only the differences, ready to give to jobs.
 /// </summary>
 public sealed class BerthGapsTool : IRevitTool
