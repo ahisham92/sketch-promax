@@ -27,6 +27,12 @@ internal static class WorkFolderTests
         check("pictures: not kept when the model changed while it exported", kept.Find(PictureReuseMath.Key("m", 6, "v"), now) is null, "");
         check("pictures: kept 30 minutes only", kept.Find(key, now.AddMinutes(31)) is null, "");
         for (var i = 0; i < 40; i++) kept.Keep("k" + i, "k" + i, "t", [1], now.AddSeconds(i));
+        var counts = new PictureCountMath();
+        check("pictures: a job looks at an unchanged view twice at most",
+            counts.Allow("j1", "m", 5, 7, now) && counts.Allow("j1", "m", 5, 7, now.AddSeconds(10)) && !counts.Allow("j1", "m", 5, 7, now.AddSeconds(20)), "");
+        check("pictures: after a change, another job, another view or 10 minutes it may look again",
+            counts.Allow("j1", "m", 5, 8, now.AddSeconds(30)) && counts.Allow("j2", "m", 5, 7, now) && counts.Allow("j1", "m", 6, 7, now)
+            && counts.Allow("j1", "m", 5, 8, now.AddMinutes(11)), "");
         check("pictures: at most 24 kept", kept.Count == PictureReuseMath.Most && kept.Find("k39", now.AddSeconds(40)) is not null && kept.Find("k0", now.AddSeconds(40)) is null, kept.Count.ToString());
     }
 }

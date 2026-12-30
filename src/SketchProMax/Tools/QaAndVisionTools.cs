@@ -118,6 +118,7 @@ public sealed class CaptureViewImageTool : IRevitTool
 
     /// <summary>Exports kept while the model is unchanged (bug 190).</summary>
     internal static readonly PictureReuseMath Kept = new();
+    internal static readonly PictureCountMath Counts = new();
 
     public ToolResult Execute(UIApplication app, ToolArgs args)
     {
@@ -132,6 +133,10 @@ public sealed class CaptureViewImageTool : IRevitTool
         }
         var key = args.OptString("source") == "screen" ? null : KeyNow();
         if (key is not null && Kept.Find(key, DateTime.UtcNow) is { } kept) return new ToolResult(PictureReuseMath.Note + kept.Text, PngImage: kept.Png);
+        // A job looks at an unchanged view twice at most (bug 194); the main chat and the user aren't limited.
+        if (key is not null && Bridge.Jobs.Running?.Owner is { Length: > 0 } owner && doc is not null && Revit.ChangeTracker.Version(doc) is { } version
+            && !Counts.Allow(owner, doc.PathName + "|" + doc.Title, args.OptLong("view_id") ?? doc.ActiveView?.Id.Value ?? 0, version, DateTime.UtcNow))
+            return ToolResult.Error(string.Format(PictureCountMath.Refusal, PictureCountMath.MostPerVersion));
         var result = ExecuteCore(app, args);
         if (key is not null && !result.IsError && result.PngImage is { Length: > 0 } png && result.Text.Contains("(Revit image export)") && KeyNow() is { } after)
             Kept.Keep(key, after, result.Text, png, DateTime.UtcNow);

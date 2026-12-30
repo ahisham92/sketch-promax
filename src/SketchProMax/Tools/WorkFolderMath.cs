@@ -85,3 +85,34 @@ internal sealed class PictureReuseMath
 
     public int Count { get { lock (_kept) return _kept.Count; } }
 }
+
+/// <summary>
+/// A job may look at a view at most twice while the model stays unchanged (bug 194, 30 Dec 2026: jobs exported the same
+/// view again and again between small changes, each export holding Revit 5-110 s). Different options of the same view
+/// count too; a change to the model, by anyone, starts the count again. Pure and thread-safe.
+/// </summary>
+internal sealed class PictureCountMath
+{
+    public const int MostPerVersion = 2;
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
+
+    public const string Refusal = "Not exported: this job already took {0} pictures of this view in the last minutes and the model hasn't changed " +
+        "since, so another one would show the same drawing and hold Revit again. Use those pictures; look again after the next change.";
+
+    private readonly Dictionary<string, List<(long Version, DateTime At)>> _seen = new(StringComparer.Ordinal);
+
+    /// <summary>True when this export may run (and counts it); false when the job has had its pictures of this unchanged view.</summary>
+    public bool Allow(string job, string model, long view, long version, DateTime now)
+    {
+        var key = job + "|" + model + "|" + view;
+        lock (_seen)
+        {
+            if (!_seen.TryGetValue(key, out var list)) _seen[key] = list = [];
+            list.RemoveAll(x => now - x.At > Window || x.Version != version);
+            if (list.Count >= MostPerVersion) return false;
+            list.Add((version, now));
+            if (_seen.Count > 500) foreach (var k in _seen.Where(kv => kv.Value.Count == 0).Select(kv => kv.Key).ToList()) _seen.Remove(k);
+            return true;
+        }
+    }
+}
