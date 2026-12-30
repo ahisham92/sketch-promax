@@ -136,6 +136,7 @@ ChatFocusTests.Run((name, ok, detail) => Check(name, ok, detail));
 WorkedCodeTests.Run((name, ok, detail) => Check(name, ok, detail));
 KeptRunTests.Run((name, ok, detail) => Check(name, ok, detail));
 JobHandoverTests.Run((name, ok, detail) => Check(name, ok, detail));
+StepReadTests.Run((name, ok, detail) => Check(name, ok, detail));
 BuildOnTests.Run((name, ok, detail) => Check(name, ok, detail));
 BuildOnEarlierTests.Run((name, ok, detail) => Check(name, ok, detail));
 AwayTests.Run((name, ok, detail) => Check(name, ok, detail));

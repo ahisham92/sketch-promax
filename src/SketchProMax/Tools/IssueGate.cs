@@ -451,6 +451,7 @@ public sealed class IssueCheckTool : IRevitTool
         {
             var chat = Bridge.Approvals.Call?.Chat;
             var ids = sheets.Select(s => s.Id).ToList();
+            job.ReadsInSteps = true; // the other jobs' calls run between its steps (bug 176)
             job.Continuation = InSteps(job, chat, ids, args, folder);
             Bridge.Jobs.Report($"Submit check ({sheets.Count} sheet(s))");
             return ToolResult.Ok(new

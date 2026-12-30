@@ -45,6 +45,13 @@ public sealed class Job
     internal bool CanContinue;
 
     /// <summary>
+    /// Set with <see cref="Continuation"/> by a read that goes on in short steps, each its own Revit API call (the format
+    /// and issue checks): it doesn't hold Revit while it runs, so the other jobs' calls (and the chat's) run between its
+    /// steps. A check of 30 sheets took minutes, and every other job of the window waited for all of it (bug 176).
+    /// </summary>
+    internal volatile bool ReadsInSteps;
+
+    /// <summary>
     /// Set by a tool that returns at once and finishes its work in later Revit API calls (the field test): the job's
     /// result is this task's, and the task itself sets <see cref="Finished"/> and clears <see cref="Jobs.Running"/>.
     /// </summary>
@@ -178,7 +185,19 @@ public static class Jobs
     /// <summary>Sets the running job's progress line, shown by wait_for_job.</summary>
     public static void Report(string text)
     {
-        if (Running is { } job) job.ProgressText = text;
+        if ((Running ?? Stepping) is { } job) job.ProgressText = text;
+    }
+
+    /// <summary>The read going on in steps (<see cref="Job.ReadsInSteps"/>) while it lets other calls in; null when none.</summary>
+    internal static volatile Job? Stepping;
+
+    /// <summary>The running call handed on to a read in steps: Revit is free for other calls until its next step.</summary>
+    internal static void LetOthersIn(Job job)
+    {
+        if (!job.ReadsInSteps || job.Continuation is not { } rest) return;
+        Stepping = job;
+        if (Running == job) Running = null;
+        _ = rest.ContinueWith(_ => { if (Stepping == job) Stepping = null; }, TaskScheduler.Default);
     }
 
     /// <summary>
@@ -210,6 +229,7 @@ public static class Jobs
     internal static bool InTheWay(Job j, DateTime now)
     {
         if (j.Abandoned) return false;
+        if (j.ReadsInSteps && j.Continuation is not null && j.Started is not null) return false; // other calls run between its steps
         if (j.Task is null)
         {
             if (now - j.Queued < LostAfter) return true;

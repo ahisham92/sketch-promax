@@ -530,7 +530,7 @@ public sealed class BridgeServer
                 if (CrashedCode.WholeModelScan(tool.Name, code) is { } split) return Ended(ToolResult.Error(split));
                 // A view Revit closed on is not changed again by itself, and annotations Revit refused there are not retried (bug 171).
                 var modelTitle = app.ActiveUIDocument.Document.Title;
-                // A full disk, low memory or Revit's window handles nearly used up: a job step waits instead of closing Revit (bug 175).
+                // A full disk, low memory or Revit's window handles nearly used up: a job step waits instead of closing Revit (bug 176).
                 if (fromChat && CrashSigns.Check(tool.Name, tool.ModifiesModel, app.ActiveUIDocument.Document.PathName) is { } crashSign) return Ended(ToolResult.Error(crashSign));
                 if (tool.ModifiesModel && CrashedCode.ViewRefusal(tool.Name, modelTitle, args, code) is { } crashedView) return Ended(ToolResult.Error(crashedView));
                 if (tool.ModifiesModel && ViewGuard.Before(modelTitle, tool.Name, args, code, DateTime.UtcNow) is { } refusedAgain) return Ended(ToolResult.Error(refusedAgain));
@@ -584,6 +584,8 @@ public sealed class BridgeServer
                     job.Finished = DateTime.UtcNow;
                     Jobs.Running = null;
                 }
+                // A read that goes on in short steps lets the other calls in between them (bug 176).
+                else if (!tool.ModifiesModel) Jobs.LetOthersIn(job);
             }
         }, queued.Token);
         }
