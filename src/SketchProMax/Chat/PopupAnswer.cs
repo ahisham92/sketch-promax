@@ -43,6 +43,58 @@ internal static class PopupAnswer
                 (Has("edit") || Has("sketch") || Has("change")));
     }
 
+    /// <summary>
+    /// Revit's "Changes Not Synchronized with Central" question (closing a local copy, or Revit, with changes not yet
+    /// synchronized), by its id or English text. Sketch ProMax answers it with its first option, "Synchronize with central",
+    /// whoever started the close and whether or not the user is at the PC: "I can not press anything anyway synchronize by
+    /// yourself always" (30 Dec 2026, bug 168: the dialog stood 10+ minutes in a port model's window, Revit's thread stopped
+    /// and every chat job of that window waited on it). Never "Save locally" or "Do not save the project", which drop the
+    /// changes from central. Only a task dialog: Revit's own Synchronize with Central window (the user's command) is not one.
+    /// </summary>
+    public static bool AsksToSyncOnClose(string? dialogId, string? message)
+    {
+        var id = (dialogId ?? "").Replace("_", "").Replace(" ", "");
+        if (id.IndexOf("NotSynchronized", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            id.IndexOf("NotSynced", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            id.IndexOf("Unsynchronized", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        var m = message ?? "";
+        bool Has(string words) => m.IndexOf(words, StringComparison.OrdinalIgnoreCase) >= 0;
+        return Has("central") && (Has("not been synchronized") || Has("not synchronized") || Has("haven't been synchronized") ||
+                                  Has("have not been synchronised") || Has("not synchronised") || Has("unsynchronized"));
+    }
+
+    /// <summary>The answer to <see cref="AsksToSyncOnClose"/>: the first command link, "Synchronize with central".</summary>
+    public const int SyncWithCentral = FirstLink;
+
+    /// <summary>At most this many sync answers for one model in <see cref="SyncTryWindow"/>: when the sync can't go through
+    /// (central model unreachable) Revit asks again, and answering forever would hold Revit in a loop; the question then waits
+    /// for a click, nothing dropped.</summary>
+    public const int SyncTries = 2;
+
+    public static readonly TimeSpan SyncTryWindow = TimeSpan.FromMinutes(10);
+
+    private static readonly Dictionary<string, List<DateTime>> SyncAnswers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when Sketch ProMax may answer the sync question for <paramref name="model"/> now (and counts it).</summary>
+    public static bool TakeSyncTry(string? model, DateTime now)
+    {
+        lock (SyncAnswers)
+        {
+            var key = model ?? "";
+            if (!SyncAnswers.TryGetValue(key, out var times)) SyncAnswers[key] = times = [];
+            times.RemoveAll(t => now - t >= SyncTryWindow || t > now);
+            if (times.Count >= SyncTries) return false;
+            times.Add(now);
+            return true;
+        }
+    }
+
+    /// <summary>For the tests.</summary>
+    internal static void ForgetSyncTries()
+    {
+        lock (SyncAnswers) SyncAnswers.Clear();
+    }
+
     /// <summary>What an answer reads as, for the log and the job.</summary>
     public static string Name(int result) => result switch
     {

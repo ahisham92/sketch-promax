@@ -97,6 +97,17 @@ internal static class AutopilotTests
         check("pop-ups: an edit the user had open is never discarded", !PopupAnswer.Choices(-1, "", discardText, true).Contains(PopupAnswer.Yes)
             && !PopupAnswer.Choices(-1, "", discardText, true).Contains(PopupAnswer.Ok) && PopupAnswer.Choices(-1, "", discardText, true)[0] == PopupAnswer.Cancel, "");
         check("pop-ups: other task dialogs get Cancel, then No, Close, OK", PopupAnswer.Choices(-1, "TaskDialog_Something", "Elements were changed.", false).SequenceEqual([2, 7, 8, 1]), "");
+        const string notSynced = "You have made changes to the model that have not been synchronized with central. What do you want to do?";
+        check("bug 168: Changes Not Synchronized with Central is known by text or id", PopupAnswer.AsksToSyncOnClose("", notSynced)
+            && PopupAnswer.AsksToSyncOnClose("TaskDialog_Changes_Not_Synchronized", "") && PopupAnswer.AsksToSyncOnClose("TaskDialog_Local_Changes_Not_Synchronized_With_Central", "")
+            && !PopupAnswer.AsksToSyncOnClose("", "Synchronize with central completed.") && !PopupAnswer.AsksToSyncOnClose("TaskDialog_Something", "Elements were changed.")
+            && !PopupAnswer.AsksToSyncOnClose("Dialog_Revit_AccessingFile", ""), "");
+        check("bug 168: it is answered with Synchronize with central (the first option), never one that drops the changes", PopupAnswer.SyncWithCentral == 1001, "");
+        PopupAnswer.ForgetSyncTries();
+        var syncAt = new DateTime(2026, 12, 30, 14, 31, 0);
+        check("bug 168: a sync that can't go through is answered twice, then waits for a click", PopupAnswer.TakeSyncTry("A", syncAt) && PopupAnswer.TakeSyncTry("A", syncAt.AddSeconds(30))
+            && !PopupAnswer.TakeSyncTry("A", syncAt.AddMinutes(1)) && PopupAnswer.TakeSyncTry("B", syncAt.AddMinutes(1)) && PopupAnswer.TakeSyncTry("A", syncAt.AddMinutes(11)), "");
+        PopupAnswer.ForgetSyncTries();
         check("pop-ups: a message box gets its safe button", PopupAnswer.Choices(4, "", "Continue?", false).SequenceEqual([7]) && PopupAnswer.Choices(0, "", "Done.", false).SequenceEqual([1]), "");
         check("pop-ups: discard questions are known by text or id", PopupAnswer.AsksToDiscard("", "Quit editing the sketch?") && PopupAnswer.AsksToDiscard("TaskDialog_Discard_Edits", "")
             && !PopupAnswer.AsksToDiscard("", "Line in Sketch is slightly off axis") && !PopupAnswer.AsksToDiscard("", ""), "");
