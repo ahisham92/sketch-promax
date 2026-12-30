@@ -55,6 +55,7 @@ public sealed class SettingsWindow : Window
     private readonly ComboBox _jobBudget = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _jobReview = new() { MinHeight = 26, MinWidth = 200, Margin = new Thickness(6, 0, 6, 0) };
     private readonly CheckBox _autoSync = Check("Synchronize with central after every");
+    private readonly CheckBox _giveWay = Check("Jobs wait while I work in Revit (Revit stays free for me; they carry on when I pause)");
     private readonly CheckBox _autopilotWeekly = Check("When a weekly limit pauses the autopilot, carry on by itself when the week resets");
     private readonly ComboBox _handover = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _apJob = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
@@ -111,6 +112,7 @@ public sealed class SettingsWindow : Window
             _jobReview.Items.Add(new ComboBoxItem { Content = text, Tag = tag });
         _jobReview.SelectedIndex = Chat.JobReview.Normal(_settings.ChatJobReview) switch { Chat.JobReview.AutopilotOnly => 1, Chat.JobReview.Off => 2, _ => 0 };
         _autoSync.IsChecked = _settings.AutoSync;
+        _giveWay.IsChecked = _settings.JobsGiveWay;
         _autopilotWeekly.IsChecked = _settings.AutopilotResumeWeekly;
         foreach (var n in Chat.JobHandover.Choices)
             _handover.Items.Add(new ComboBoxItem { Content = n == 0 ? "never" : n.ToString(System.Globalization.CultureInfo.CurrentCulture), Tag = n });
@@ -476,6 +478,9 @@ public sealed class SettingsWindow : Window
         page.Children.Add(reviewRow);
         page.Children.Add(LimitRow("A job carries on in a fresh conversation every", Place("ChatJobHandoverSteps", _handover), "steps (keeps each step quick; 40 is usual)",
             "A long job re-reads its whole conversation at every step, so it gets slower. After this many steps it carries on in a fresh conversation that has everything you said, what it did and what is left, word for word. It never hands over in the middle of a change."));
+        _giveWay.Margin = new Thickness(0, 8, 0, 0);
+        AutomationProperties.SetHelpText(_giveWay, "While you use the mouse or keyboard in Revit, no job starts a step and auto sync waits; a job step that holds Revit when you start working stops and is done again in smaller steps once you pause for a few seconds.");
+        page.Children.Add(Place("JobsGiveWay", _giveWay));
         page.Children.Add(SubHeading("Synchronize with central"));
         var syncRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         _autoSync.VerticalAlignment = VerticalAlignment.Center;
@@ -1208,6 +1213,7 @@ public sealed class SettingsWindow : Window
         _settings.LifelineAutoSync = _lifeSync.IsChecked == true;
         _settings.LifelineAutoSyncMinutes = lifeSyncMinutes;
         _settings.AutoSync = _autoSync.IsChecked == true;
+        _settings.JobsGiveWay = _giveWay.IsChecked == true;
         _settings.AutopilotResumeWeekly = _autopilotWeekly.IsChecked == true;
         _settings.AutopilotJobBudget = Picked(_apJob, Chat.JobBudget.DefaultPercent);
         _settings.AutopilotFiveHourMax = Picked(_apFive, 90);
@@ -1265,6 +1271,7 @@ public sealed class SettingsWindow : Window
         Revit.ChangeFile.ReadSettings();
         Revit.LifelineWatch.ReadSettings();
         Revit.AutoSync.ReadSettings();
+        Revit.GiveWay.ReadSettings();
         Bridge.Approvals.RaiseLevelChanged();
         Chat.ChatUi.SetMotion(motion);
         Chat.CrewStrip.ReloadNames();

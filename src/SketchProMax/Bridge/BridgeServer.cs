@@ -729,7 +729,8 @@ public sealed class BridgeServer
             entered = true;
             if (!Revit.AutoSync.MaybeDue()) return null;
             var started = DateTime.UtcNow;
-            while (Jobs.Running is not null || _dispatcher.IsRunning)
+            // Not in the middle of the user's work either: a sync holds Revit 10-30 s (Revit.GiveWay, bug 180).
+            while (Jobs.Running is not null || _dispatcher.IsRunning || Revit.GiveWay.Now())
             {
                 if (DateTime.UtcNow - started > TurnWait) return null;
                 await Task.Delay(200, ct).ConfigureAwait(false);
@@ -780,8 +781,9 @@ public sealed class BridgeServer
     {
         var turns = JobTurns.Shared;
         var ticket = tool.ModifiesModel ? turns.Enter(jobKey, tool.Name) : null;
-        bool waited = false, got = false, syncing = false;
+        bool waited = false, got = false, syncing = false, givingWay = false;
         var started = DateTime.UtcNow;
+        var gaveWaySince = default(DateTime);
         try
         {
             if (ticket is not null && turns.Position(ticket) > 1)
@@ -799,8 +801,24 @@ public sealed class BridgeServer
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                // The user works in Revit: no job call starts until they pause (Revit.GiveWay, bug 180).
+                var userFirst = Revit.GiveWay.Now();
+                if (userFirst && !givingWay)
+                {
+                    givingWay = waited = true;
+                    gaveWaySince = DateTime.UtcNow;
+                    Chat.ChatJobs.SetActivity(jobKey, Chat.JobBoard.GivingWay);
+                }
+                else if (!userFirst && givingWay)
+                {
+                    givingWay = false;
+                    var waitedS = (int)(DateTime.UtcNow - gaveWaySince).TotalSeconds;
+                    if (waitedS >= 5) ActivityLog.Note("gave_way", Revit.GiveWayMath.Waited(tool.Name, waitedS));
+                    if (ticket is not null) Chat.ChatJobs.SetActivity(jobKey, Chat.JobBoard.WaitingToApply, Math.Max(1, turns.Position(ticket)));
+                    else Chat.ChatJobs.SetActivity(jobKey, "");
+                }
                 // A read lets a change that has waited for Revit a while go first; otherwise it runs between changes.
-                if (Jobs.Running is null && !_dispatcher.IsRunning && !SyncPending && turns.RestLeft == TimeSpan.Zero
+                if (!userFirst && Jobs.Running is null && !_dispatcher.IsRunning && !SyncPending && turns.RestLeft == TimeSpan.Zero
                     && (ticket is not null || !turns.ChangeOverdue(ReadYieldsAfter)) && Jobs.TryCreate(tool.Name, out _) is { } job)
                 {
                     var keep = ticket;
@@ -812,7 +830,7 @@ public sealed class BridgeServer
                 }
                 if (DateTime.UtcNow - started > TurnWait) return (null, null);
                 // Every job pauses while the model is synchronized with central (auto sync).
-                if (SyncPending && !syncing)
+                if (SyncPending && !syncing && !givingWay)
                 {
                     syncing = waited = true;
                     Chat.ChatJobs.SetActivity(jobKey, Chat.JobBoard.Syncing);

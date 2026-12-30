@@ -115,6 +115,14 @@ public abstract class RevitCodeToolBase : IRevitTool
         var limit = new Bridge.StepLimit { Reason = CapText(capSeconds) };
         capped.Limit = limit;
         using var timer = new Timer(_ => limit.TryHit(), null, capSeconds * 1000, Timeout.Infinite);
+        // A parallel job's call also stops for the user starting to work in Revit (Revit.GiveWay, bug 180); the main chat's doesn't.
+        var started = DateTime.UtcNow;
+        using var giveWay = capped.Owner is null ? null : new Timer(_ =>
+        {
+            var ran = DateTime.UtcNow - started;
+            if (Revit.GiveWay.StopStep(ran) && limit.TryHit(Revit.GiveWayMath.StopText((int)ran.TotalSeconds)))
+                ActivityLog.Note("gave_way_step", $"{Trim(description, 60)}: stopped after {(int)ran.TotalSeconds} s, the user started working in Revit");
+        }, null, Revit.GiveWayMath.LookMs, Revit.GiveWayMath.LookMs);
         try { return RunScriptCore(app, code, description, modifiesModel, values, ownTransactions); }
         finally
         {

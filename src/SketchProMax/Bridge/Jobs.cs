@@ -132,11 +132,16 @@ internal sealed class StepLimit
 
     public bool Hit { get { lock (_gate) return _hit; } }
 
+    private string? _reason;
+
     /// <summary>What a stopped snippet says when this cap stopped it (null: the plain "stopped on request").</summary>
-    public string? Reason { get; init; }
+    public string? Reason { get { lock (_gate) return _reason; } init => _reason = value; }
 
     /// <summary>From the timer: marks the cap as hit unless the step has already finished. True when it did.</summary>
     public bool TryHit() { lock (_gate) { if (_done) return false; _hit = true; return true; } }
+
+    /// <summary>Like <see cref="TryHit()"/>, with its own reason (the user started working in Revit). The first hit's reason stays.</summary>
+    public bool TryHit(string reason) { lock (_gate) { if (_done || _hit) return false; _hit = true; _reason = reason; return true; } }
 
     /// <summary>From the step, when it ends: later timer callbacks do nothing.</summary>
     public void Finish() { lock (_gate) _done = true; }

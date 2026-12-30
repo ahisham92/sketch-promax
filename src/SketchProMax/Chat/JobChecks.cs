@@ -320,7 +320,7 @@ internal static class JobWatch
     /// </summary>
     public static string Judge(ChatJob job, DateTime now)
     {
-        if (job.State != JobBoard.Running || job.Activity is JobBoard.Syncing or JobBoard.Applying or JobBoard.Reading or JobBoard.Blocked) return Fine;
+        if (job.State != JobBoard.Running || job.Activity is JobBoard.Syncing or JobBoard.Applying or JobBoard.Reading or JobBoard.Blocked or JobBoard.GivingWay) return Fine;
         var quiet = now - LastMove(job);
         var last = job.Items.LastOrDefault(i => i.Kind != "note");
         if (last is { Kind: "assistant" } && last.Text.Trim().Length >= ReportLength && quiet >= Hung) return Finished;
