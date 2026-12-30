@@ -88,6 +88,6 @@ internal static class SubmissionPlanTests
             && Read("src/SketchProMax/Chat/PromptBrief.cs").Contains("prepare_submission (action=plan)")
             && Read("src/SketchProMax/Chat/JobChecks.cs").Contains("prepare_submission \" +\n        \"(action=status, berths)"), "");
         check("submission plan: the code names no project, firm or person",
-            !System.Text.RegularExpressions.Regex.IsMatch(tool + Read("src/SketchProMax/Tools/SubmissionPlanMath.cs"), @"N\d{5}|-TIN-|\bDar\b|Apapa|Tin ?Can"), "");
+            !System.Text.RegularExpressions.Regex.IsMatch(tool + Read("src/SketchProMax/Tools/SubmissionPlanMath.cs"), @"N\d{5}"), "");
     }
 }

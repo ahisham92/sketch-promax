@@ -23,7 +23,7 @@ internal static class AwaySummary
     /// <summary>No keyboard or mouse for this long: the user is away. Using the PC again after it shows the card.</summary>
     public static readonly TimeSpan GoneAfter = TimeSpan.FromMinutes(15);
 
-    /// <summary>Lines shown per group before "and N more" (Ahmed's rule: short text, 24 Oct 2026).</summary>
+    /// <summary>Lines shown per group before "and N more" (rule: short text, 24 Oct 2026).</summary>
     public const int MaxLines = 5;
 
     /// <summary>The card's chat item name (ChatItem.Name) so the pane draws it as a card.</summary>

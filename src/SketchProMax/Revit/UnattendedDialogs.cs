@@ -54,7 +54,7 @@ internal static class UnattendedDialogs
         }
     }
 
-    /// <summary>"Job 2 (Carmen)" for a parallel job's key, "" for the main chat or Claude.</summary>
+    /// <summary>"Job 2 (Robin)" for a parallel job's key, "" for the main chat or Claude.</summary>
     public static string Who(string? jobKey)
     {
         try
@@ -124,7 +124,7 @@ internal static class UnattendedDialogs
             lock (Gate) if (Answered.Count < 10 && !Answered.Contains(line)) Answered.Add(line);
             if (Chat.Autopilot.Unattended) Chat.Autopilot.Log(Chat.AutopilotEntry.Popup, line);
             else if (Chat.Away.On) Chat.Away.Note(line);
-            // Every answer, whoever is at the PC; "Job 2 (Carmen): " first when a job raised it (the "while you were away" summary reads these).
+            // Every answer, whoever is at the PC; "Job 2 (Robin): " first when a job raised it (the "while you were away" summary reads these).
             try { Tools.ActivityLog.Note("popup_answered", (who.Length > 0 ? who + ": " : "") + line + (id.Length > 0 ? $" [{id}]" : "")); } catch (Exception) { }
         }
         catch (Exception) { /* a dialog must never fail because of us */ }
