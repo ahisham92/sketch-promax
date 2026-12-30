@@ -70,7 +70,7 @@ internal static class BuildOnTests
             var jobFirst = job.HoldFirstCode("run_revit_query_code", A("deck tops", fresh));
             var jobNext = job.HoldFirstCode("run_revit_query_code", A("deck tops", Slab("")));
             var desktop = new SketchProMax.Bridge.RevitTargets(new SketchProMax.Bridge.ConnectorCaller(false, null, null, null, null)).HoldFirstCode("run_revit_query_code", A("deck tops", fresh));
-            check("build on (bug 178): code is never held after it was written to offer kept code; only a job's first code call is held once to look first",
+            check("build on (bug 179): code is never held after it was written to offer kept code; only a job's first code call is held once to look first",
                 mainCall is null && jobFirst is not null && jobFirst.StartsWith("Not run yet. Sketch ProMax asks each job once") && jobNext is null && desktop is null, mainCall + " | " + jobFirst);
         }
 

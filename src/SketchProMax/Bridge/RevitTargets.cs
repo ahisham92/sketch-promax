@@ -102,7 +102,7 @@ internal sealed class RevitTargets
     {
         if (name is "worked_code" or "list_learned_tools" or "run_learned_tool" or "save_as_tool") { _looked = true; return null; }
         if (name is not ("run_revit_code" or "run_revit_query_code") || !_caller.FromChat) return null;
-        // Code is no longer held after it was written to offer kept code to build on (bug 178): on 30 Dec 2026 that hold
+        // Code is no longer held after it was written to offer kept code to build on (bug 179): on 30 Dec 2026 that hold
         // fired 288 times, always on kept code only 25-53% alike, and jobs sent the same code again unchanged 192 times
         // (271,000 characters typed twice, about 33 minutes). Kept code is offered before writing instead: in the job's
         // task (JobHint, JobRecipes) and, for code that just worked, as an id to run it again (KeptRun.Ran).

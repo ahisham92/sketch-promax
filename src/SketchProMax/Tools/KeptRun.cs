@@ -157,7 +157,7 @@ internal static class KeptRun
     }
 
     /// <summary>
-    /// Code that just worked, by an id of its exact text (bug 178). On 30 Dec 2026 jobs typed out again, for the next berth,
+    /// Code that just worked, by an id of its exact text (bug 179). On 30 Dec 2026 jobs typed out again, for the next berth,
     /// view or sheet, code they or another job had run minutes before (38 calls, 107,000 characters), because nothing gave
     /// them an id for it: the library keeps code by its shape and folds a run into an older entry, so its id can hold other
     /// code later. This id always gives back this exact code, so from=… with replace runs what the job meant and nothing else.
