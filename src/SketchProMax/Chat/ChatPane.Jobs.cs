@@ -134,6 +134,11 @@ internal static class ChatJobs
     /// <summary>The connection: the chat (<paramref name="key"/>: its key or a job's) works on model <paramref name="title"/> now.</summary>
     public static void Touched(string? key, string title) => _touched?.Invoke(key, title);
 
+    /// <summary>The berths job <paramref name="key"/> works on, from its title, else its task ("B4-6 ladders": 4, 5, 6); empty for none (bug 176).</summary>
+    public static List<int> BerthsOf(string key) =>
+        JobBoard.IsChatKey(key) || BoardFor(key)?.FindKey(key) is not { } job ? []
+        : (SketchProMax.Tools.JobRecipes.BerthsOf(job.Title) ?? SketchProMax.Tools.JobRecipes.BerthsOf(job.Task))?.ToList() ?? [];
+
     /// <summary>The connection: the model job <paramref name="key"/> was given (chat_jobs start model=…), or null.</summary>
     public static string? ModelOf(string key) => BoardFor(key)?.FindKey(key) is { RevitModel.Length: > 0 } job ? job.RevitModel : null;
 

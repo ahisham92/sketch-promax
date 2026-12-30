@@ -3,7 +3,7 @@ using W = SketchProMax.Revit.LifelineWatchMath;
 namespace SketchProMax.Revit;
 
 /// <summary>
-/// The general guard in front of every chat job step (bug 175, 30 Dec 2026). Of the Revit closes recorded on the owner's
+/// The general guard in front of every chat job step (bug 176, 30 Dec 2026). Of the Revit closes recorded on the owner's
 /// PC since October, three came with the disk Revit writes its temp files to full ("Insufficient disk space to create the
 /// temporary files", 3 and 13 Nov, and a near miss on 21 Nov), and Revit goes on crashing at each step while it stays
 /// full. Lifeline already shows a hint for that and for low memory and Windows' window-handle limit, but chat jobs carried

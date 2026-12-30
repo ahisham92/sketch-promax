@@ -3,7 +3,7 @@ using W = SketchProMax.Revit.LifelineWatchMath;
 
 namespace SketchProMax.Revit;
 
-/// <summary>The rules of <see cref="CrashSigns"/> (bug 175): which signs hold which chat calls, and what the job is told. No Revit.</summary>
+/// <summary>The rules of <see cref="CrashSigns"/> (bug 176): which signs hold which chat calls, and what the job is told. No Revit.</summary>
 internal static class CrashSignsMath
 {
     /// <summary>Below this, nothing from a chat job runs: even a read can need Revit's temp files.</summary>

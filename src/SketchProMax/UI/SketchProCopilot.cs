@@ -85,7 +85,7 @@ internal static class SketchProCopilot
             Thread.Sleep(400);
         }
         // No last search of all of Revit's windows: it reached Revit's built-in browser (Home, sign-in), whose accessibility
-        // code is where Revit crashed twice on 30 Dec 2026 (bug 175). Not found: the question stays on the clipboard.
+        // code is where Revit crashed twice on 30 Dec 2026 (bug 176). Not found: the question stays on the clipboard.
         return false;
     }
 

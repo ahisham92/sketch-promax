@@ -146,6 +146,7 @@ public sealed class PrepareSubmissionTool : IRevitTool
                 if (Bridge.Jobs.CanContinue(Name) is { } job)
                 {
                     var chat = Bridge.Approvals.Call?.Chat;
+                    job.ReadsInSteps = true; // the other jobs' calls run between its steps (bug 176)
                     job.Continuation = StatusInSteps(job, chat, run, list);
                     Bridge.Jobs.Report("Format check: listing the sheets");
                     return ToolResult.Ok(new

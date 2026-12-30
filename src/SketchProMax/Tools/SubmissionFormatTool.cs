@@ -21,7 +21,7 @@ public sealed class SubmissionFormatTool : IRevitTool
         "section, pile details), their numbers and names, the views on each with their titles and scales, the schedules, and " +
         "what the QC sheet checks on every sheet. action=show gives the format (give berth for its exact titles): call it " +
         "BEFORE planning or starting a berth's sheets, and build exactly that list. action=check reads the model's sheets " +
-        "against it (berths: which ones; none = every berth with sheets) and lists every sheet missing, wrong name or view " +
+        "against it (berths: which ones; none = a chat job's own berths, else every berth with sheets; all=true for the whole set) and lists every sheet missing, wrong name or view " +
         "title, scale that is not standard or differs between a berth's parts, view running off the sheet, missing " +
         "schedule, empty sheet, empty or overlapping tag, pile inside the matchlines with no tag, tag on a pile beyond the matchline, key plan highlighting another berth, " +
         "issue date written another way, drawing cited that is not a sheet, and typed-over dimension, with the fix: call it BEFORE " +
@@ -33,7 +33,8 @@ public sealed class SubmissionFormatTool : IRevitTool
     {
       "action": {"type": "string", "enum": ["show", "check"], "description": "Default show."},
       "berth": {"type": "integer", "description": "show: the berth number, for its exact titles."},
-      "berths": {"type": "array", "items": {"type": "integer"}, "description": "check: the berths to check. Default: every berth that has sheets."}
+      "berths": {"type": "array", "items": {"type": "integer"}, "description": "check: the berths to check. Default: a chat job's own berths (from its title or task), else every berth that has sheets."},
+      "all": {"type": "boolean", "description": "check: every berth that has sheets, even from a job about some berths. Only when the user asks for the whole set."}
     }
     """;
     public string[] Required => [];
@@ -56,19 +57,28 @@ public sealed class SubmissionFormatTool : IRevitTool
                 if (doc is null) return ToolResult.Error("No model is open.");
                 var berths = args.LongList("berths").Select(b => (int)b).Where(b => b > 0).Distinct().ToList();
                 if (berths.Count == 0 && args.OptLong("berth") is > 0 and var one) berths.Add((int)one);
+                // A job about some berths checks those, not the whole set (bug 176: a job for Berths 1 and 2 read all 175
+                // sheets of the model while every other job waited). The whole set only when asked (all=true).
+                string? from = null;
+                if (berths.Count == 0 && !args.OptBool("all", false) && Bridge.Jobs.Running?.Owner is { Length: > 0 } owner && Chat.ChatJobs.BerthsOf(owner) is { Count: > 0 } own)
+                {
+                    berths = own;
+                    from = $"berths {string.Join(", ", own)} from this job's task (all=true checks every berth)";
+                }
                 // From the chat: read in short steps, each its own Revit API call, so Revit answers meanwhile (bug 164).
                 if (Bridge.Jobs.CanContinue(Name) is { } job)
                 {
                     var chat = Bridge.Approvals.Call?.Chat;
-                    job.Continuation = CheckInSteps(job, chat, berths);
+                    job.ReadsInSteps = true; // the other jobs' calls run between its steps (bug 176)
+                    job.Continuation = CheckInSteps(job, chat, berths, from);
                     Bridge.Jobs.Report("Format check: listing the sheets");
                     return ToolResult.Ok(new
                     {
-                        status = "checking", job = job.Id,
+                        status = "checking", job = job.Id, berths = berths.Count > 0 ? berths : null, berthsFrom = from,
                         next = $"The sheets are read in short steps and Revit stays usable meanwhile. Call wait_for_job (job_id {job.Id}) for the result.",
                     });
                 }
-                return Checked(Read(doc, berths), berths, 0);
+                return Checked(Read(doc, berths), berths, 0, from);
             }
             default:
                 return ToolResult.Error("action is show or check.");
@@ -76,13 +86,13 @@ public sealed class SubmissionFormatTool : IRevitTool
     }
 
     /// <summary>The chat's check as the job's continuation; ends the job.</summary>
-    private static async Task<ToolResult> CheckInSteps(Bridge.Job job, Bridge.JobControl? chat, List<int> berths)
+    private static async Task<ToolResult> CheckInSteps(Bridge.Job job, Bridge.JobControl? chat, List<int> berths, string? from)
     {
         try
         {
             var reader = await ReadInSteps(berths, () => job.CancelRequested || chat?.Halting == true).ConfigureAwait(false);
             if (reader is null) return ToolResult.Error($"{CancelPoint.Stopped}. The format check did not finish.");
-            return Checked(reader.Result, berths, reader.Reused);
+            return Checked(reader.Result, berths, reader.Reused, from);
         }
         catch (Exception ex)
         {
@@ -96,7 +106,7 @@ public sealed class SubmissionFormatTool : IRevitTool
     }
 
     /// <summary>The check's answer from the sheets read. Needs no Revit.</summary>
-    private static ToolResult Checked(List<SubmissionFormat.Sheet> sheets, List<int> berths, int reused)
+    private static ToolResult Checked(List<SubmissionFormat.Sheet> sheets, List<int> berths, int reused, string? from = null)
     {
         var numbered = sheets.Count(s => SubmissionFormat.Parse(s.Number) is { Berth: > 0 });
         if (numbered == 0)
@@ -112,6 +122,7 @@ public sealed class SubmissionFormatTool : IRevitTool
         return ToolResult.Ok(new
         {
             berths = checkedBerths,
+            berthsFrom = from,
             sheetsChecked = sheets.Count(s => SubmissionFormat.Parse(s.Number) is { } at && (at.Berth == 0 || checkedBerths.Contains(at.Berth))),
             open = issues.Count,
             viewsNotReadYet = pending,
@@ -182,7 +193,15 @@ public sealed class SubmissionFormatTool : IRevitTool
         public int Reused { get; private set; }
 
         /// <summary>How far it got, for the job's progress line.</summary>
-        public string Progress => _all is null ? "listing the sheets" : $"sheet {Math.Min(_si + 1, _all.Count)} of {_all.Count}";
+        public string Progress => _all is null ? "listing the sheets" : $"sheet {Math.Max(1, Math.Min(_began, _toRead))} of {_toRead}";
+
+        /// <summary>The sheets it reads (the berths asked and the general ones), and how many it began: the others are only listed.</summary>
+        private int _toRead, _began;
+
+        /// <summary>A general sheet in a check of some berths: its notes and dimensions are read, its views' boxes not (bug 176).</summary>
+        private bool _light;
+
+        private bool Reads(string number) => SubmissionFormat.Parse(number) is { } at && (at.Berth == 0 || _berths.Count == 0 || _berths.Contains(at.Berth));
 
         public Reader(Document doc, IReadOnlyCollection<int> berths, long overallMs = long.MaxValue)
         {
@@ -223,6 +242,7 @@ public sealed class SubmissionFormatTool : IRevitTool
             if (_all is null)
             {
                 _all = new FilteredElementCollector(_doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => !s.IsPlaceholder).ToList();
+                _toRead = _all.Count(s => Reads(s.SheetNumber ?? ""));
                 return true;
             }
             if (_sheet is not null && !_skipViews && _pi < _ports.Count)
@@ -235,8 +255,7 @@ public sealed class SubmissionFormatTool : IRevitTool
             if (_sheet is not null)
             {
                 _sheet.Cited = _sheet.Cited.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                if (!_skipViews && SubmissionFormat.Parse(_sheet.Number) is { } read && (read.Berth == 0 || _berths.Count == 0 || _berths.Contains(read.Berth))
-                    && !_sheet.Views.Any(v => v.NotJudged))
+                if (!_skipViews && !_light && Reads(_sheet.Number) && !_sheet.Views.Any(v => v.NotJudged))
                     _readInFull.Add(_sheet);
                 _sheet = null;
             }
@@ -252,7 +271,9 @@ public sealed class SubmissionFormatTool : IRevitTool
             _pi = 0;
             _ports = [];
             _skipViews = true;
+            _light = false;
             var number = s.SheetNumber ?? "";
+            if (Reads(number)) _began++;
             if (SubmissionFormat.Parse(number) is { } at && (at.Berth == 0 || _berths.Count == 0 || _berths.Contains(at.Berth))
                 && _reused.TryGetValue(number, out var earlier))
             {
@@ -275,7 +296,10 @@ public sealed class SubmissionFormatTool : IRevitTool
             _kind = parsed.Berth > 0 ? SubmissionFormat.KindOf(parsed.Series, sheet.Name)?.Key : null;
             // Past the time for drawing views, a sheet's views keep their title and scale only: asking a sheet for its
             // outline or a viewport for its box also makes Revit draw what it has not drawn yet.
-            _frame = Late ? null : s.Outline;
+            // A general sheet in a check of some berths: its views give their title and scale only, as drawing them is
+            // what takes the time; the whole set's check (no berths) reads them in full.
+            _light = parsed.Berth == 0 && _berths.Count > 0;
+            _frame = Late || _light ? null : s.Outline;
             _ports = _index.Ports[s.Id.Value].ToList();
         }
 
@@ -289,7 +313,7 @@ public sealed class SubmissionFormatTool : IRevitTool
             var placed = new SubmissionFormat.PlacedView { Title = string.IsNullOrWhiteSpace(title) ? view.Name : title!, Scale = view.Scale };
             sheet.Views.Add(placed);
             // A key plan placed as a view is not a drawing of the sheet: nothing more is read in it.
-            if (IsKeyPlan(view)) return;
+            if (IsKeyPlan(view) || _light) return;
             if (_frame is not { } frame || Late) { placed.NotJudged = true; return; }
             try
             {
