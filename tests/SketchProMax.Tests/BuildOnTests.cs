@@ -77,8 +77,35 @@ internal static class BuildOnTests
         // Every ready-made tool goes to a new job.
         var tools = Enumerable.Range(1, 45).Select(i => new WorkedCode.ReadyTool("tool_" + i, "does " + i, i)).ToList();
         var all = WorkedCode.AllTools(tools);
-        check("tools (bug 135): a new job sees every ready-made tool by name, most used first, up to 40",
-            all.Contains("tool_45 (does 45)") && all.Contains("tool_6") && !all.Contains("tool_5 ") && all.Contains("and 5 more") && WorkedCode.AllTools([]) == "", all);
+        check("tools (bug 135): a new job sees every ready-made tool by name, most used first",
+            all.Contains("tool_45 (does 45)") && all.Contains("tool_1 (does 1)") && all.IndexOf("tool_45", StringComparison.Ordinal) < all.IndexOf("tool_44", StringComparison.Ordinal)
+            && !all.Contains("more") && WorkedCode.AllTools([]) == "", all);
+
+        // Bug 191: the newest tools (used 0 times) came after the 40 most used and were cut off; now all, newest first, with inputs.
+        var day = new DateTime(2026, 12, 30, 20, 0, 0);
+        var toolLib = Enumerable.Range(1, 160).Select(i => new WorkedCode.ReadyTool("old_" + i, "does " + i, 100 + i, day.AddDays(-30))).ToList();
+        toolLib.Add(new WorkedCode.ReadyTool("set_toes_by_mark", "Set the toe level of the given marks", 0, day.AddHours(-1), "berths, toes_mm"));
+        toolLib.Add(new WorkedCode.ReadyTool("copy_spots_between_berths", "Copy spots from one berth's view to another's", 0, day.AddHours(-3), "src, dst, offset_mm"));
+        var listed = WorkedCode.AllTools(toolLib, day);
+        check("tools (bug 191): every tool up to 150 goes to a job, the ones saved this week first and newest first, each with its inputs",
+            listed.IndexOf("set_toes_by_mark NEW", StringComparison.Ordinal) is >= 0 and var a1 && listed.IndexOf("copy_spots_between_berths NEW", StringComparison.Ordinal) > a1
+            && listed.IndexOf("old_160", StringComparison.Ordinal) > listed.IndexOf("copy_spots_between_berths", StringComparison.Ordinal)
+            && listed.Contains("[inputs: berths, toes_mm]") && listed.Contains("and 12 more") && listed.Contains("Before writing any code"), listed.Substring(0, Math.Min(600, listed.Length)));
+
+        // Bug 191: a word few tools have counts for more, and a word in the name three times, so long descriptions don't win.
+        var saved = new List<WorkedCode.ReadyTool>
+        {
+            new("set_pile_toes_by_legend", "Set the toe (base) level of piles in the given berths, picked by their legend mark, to a target elevation", 0, day, "berths, legend_toes_mm"),
+            new("annotate_pile_section", "Bring a berth front king pile or rear pile design section view up to the submission standard: spot levels at pile head and toes (front: fill top, fill toe, steel pipe toe; rear: pile head and toe), legend mark tags with leaders, a vertical pile-length dimension chain and a title. Skips items already present. Annotation only", 40, default, "view_id"),
+            new("tag_framing_via_part_view", "Tag elements through a dependent view", 3),
+        };
+        saved.AddRange(Enumerable.Range(1, 12).Select(i => new WorkedCode.ReadyTool("berth_pile_step_" + i, "Berth pile work number " + i + " on the berth's pile plan view", i)));
+        var toolHint191 = WorkedCode.ToolHint(saved, "Lowered king pile toes to -44.5 for Berths 4-6");
+        var pointer = WorkedCode.ToolPointer(saved, "Set B5 pile toes by legend mark to -44.5");
+        check("tools (bug 191): a task is pointed at the tool whose name says the work first, with its inputs; a code call doing that work is told to use it",
+            toolHint191.IndexOf("set_pile_toes_by_legend", StringComparison.Ordinal) is >= 0 and var h1 && (toolHint191.IndexOf("annotate_pile_section", StringComparison.Ordinal) is var h2 && (h2 < 0 || h2 > h1))
+            && toolHint191.Contains("[inputs: berths, legend_toes_mm]") && pointer.StartsWith("A ready-made tool does this kind of work: set_pile_toes_by_legend")
+            && WorkedCode.ToolPointer(saved, "Export the sheets to PDF") == "" && WorkedCode.ToolHint(saved, "export the sheets to PDF") == "", toolHint191 + " | " + pointer);
 
         // A job done before: its steps from its transcript, found by its words.
         string Use(string id, string name, object input) => JsonSerializer.Serialize(new { type = "assistant", message = new { content = new object[] { new { type = "tool_use", id, name, input } } } });

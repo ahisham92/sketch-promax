@@ -423,35 +423,66 @@ internal static class WorkedCode
                "differs instead of typing the code. If it truly can't be adapted, send your own call again unchanged and it runs.\n\n" + code;
     }
 
-    /// <summary>A ready-made (learned) tool on this PC, as far as matching a job's task to it goes.</summary>
-    public sealed record ReadyTool(string Name, string Summary, int Uses);
+    /// <summary>
+    /// A ready-made (learned) tool on this PC, as far as matching a job's task to it goes: its name, summary, uses, when
+    /// it was saved and the names of its inputs (bug 191).
+    /// </summary>
+    public sealed record ReadyTool(string Name, string Summary, int Uses, DateTime Saved = default, string Inputs = "");
+
+    /// <summary>
+    /// The ready-made tools that do the kind of work <paramref name="task"/> says, best first (bug 191, 30 Dec 2026). A
+    /// word counts for more the fewer tools have it, and three times when it is in the tool's name: by plain counts the
+    /// tools with the longest descriptions won, so "lowered king pile toes" was pointed at annotate_pile_section instead
+    /// of set_pile_toes_by_legend. A tool needs three of the task's words (all of a shorter task's), or two in its name.
+    /// </summary>
+    public static List<(ReadyTool Tool, int Shared, int InName, double Score)> RankTools(IEnumerable<ReadyTool> tools, string task)
+    {
+        var asked = Words(task);
+        var list = tools.Select(t => (Tool: t, Name: Words(t.Name.Replace('_', ' ')), All: Words(t.Name.Replace('_', ' ') + " " + t.Summary))).ToList();
+        if (asked.Count == 0 || list.Count == 0) return [];
+        var df = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var t in list) foreach (var w in t.All) df[w] = df.TryGetValue(w, out var c) ? c + 1 : 1;
+        double Weight(string w) => Math.Log((list.Count + 1) / ((df.TryGetValue(w, out var c) ? c : 0) + 0.5));
+        var found = new List<(ReadyTool Tool, int Shared, int InName, double Score)>();
+        foreach (var t in list)
+        {
+            var shared = asked.Where(t.All.Contains).ToList();
+            var inName = shared.Count(t.Name.Contains);
+            if (shared.Count < Math.Min(3, asked.Count) && inName < 2) continue;
+            found.Add((t.Tool, shared.Count, inName, shared.Sum(w => Weight(w) * (t.Name.Contains(w) ? 3 : 1))));
+        }
+        return found.OrderByDescending(f => f.Score).ThenByDescending(f => f.Tool.Uses).ThenBy(f => f.Tool.Name, StringComparer.Ordinal).ToList();
+    }
 
     /// <summary>
     /// What a job's task starts its hints with when a ready-made tool on this PC does its kind of work (bug 128, 22 Nov
     /// 2026: a day of 560 code calls used none of the 40 ready-made tools, because jobs were told only about kept code,
-    /// whose closest match was usually a one-off with element ids written in). "" when none is close: at least three of
-    /// the task's words in the tool's name and description.
+    /// whose closest match was usually a one-off with element ids written in). "" when none is close (<see cref="RankTools"/>).
     /// </summary>
     public static string ToolHint(IEnumerable<ReadyTool> tools, string task)
     {
-        var asked = Words(task);
-        if (asked.Count == 0) return "";
-        var found = new List<(ReadyTool Tool, int Shared, double Score)>();
-        foreach (var tool in tools)
-        {
-            var has = Words(tool.Name.Replace('_', ' ') + " " + tool.Summary);
-            if (has.Count == 0) continue;
-            var shared = asked.Count(has.Contains);
-            if (shared < Math.Min(3, asked.Count)) continue;
-            found.Add((tool, shared, shared / (double)asked.Count + shared / (double)has.Count));
-        }
-        var best = found.OrderByDescending(f => f.Shared).ThenByDescending(f => f.Score).ThenByDescending(f => f.Tool.Uses).Take(3).ToList();
+        var best = RankTools(tools, task).Take(3).ToList();
         if (best.Count == 0) return "";
         return "\n\nReady-made tools on this PC already do this kind of work, with no code to write:\n" +
-               string.Join("\n", best.Select(f => $"- {f.Tool.Name}: {OneLine(f.Tool.Summary, 220)} (used {f.Tool.Uses}x)")) +
+               string.Join("\n", best.Select(f => $"- {f.Tool.Name}: {OneLine(f.Tool.Summary, 220)}{Takes(f.Tool)} (used {f.Tool.Uses}x)")) +
                "\nUse one of these first: call it by its name (load it with ToolSearch if it isn't loaded) or with run_learned_tool " +
                "(name, arguments). Only when none fits, use kept code or write new code. When one falls short, fix its code and " +
                "save it again with save_as_tool under the same name, so it is right next time.";
+    }
+
+    private static string Takes(ReadyTool t) => t.Inputs.Length > 0 ? " [inputs: " + t.Inputs + "]" : "";
+
+    /// <summary>
+    /// What a code call's answer ends with when a ready-made tool does what its description says (bug 191: on 30 Dec
+    /// 753 code calls did work that saved tools already did, and the 13 tools saved that day for exactly that work were
+    /// never run). Only a close match: three shared words, two of them in the tool's name. "" when none.
+    /// </summary>
+    public static string ToolPointer(IEnumerable<ReadyTool> tools, string description)
+    {
+        var best = RankTools(tools, description).FirstOrDefault(f => f.Shared >= 3 && f.InName >= 2);
+        if (best.Tool is null) return "";
+        return $"A ready-made tool does this kind of work: {best.Tool.Name} ({OneLine(best.Tool.Summary, 160)}){Takes(best.Tool)}. " +
+               "For the next berth, view or sheet call it (run_learned_tool) instead of writing code.";
     }
 
     // ---- The library on this PC --------------------------------------------------------------------------------------
@@ -750,20 +781,31 @@ internal static class WorkedCode
         catch (Exception) { /* tried again next start */ }
     });
 
-    /// <summary>How many ready-made tools a new job is shown by name, most used first.</summary>
-    public const int AllToolsShown = 40;
+    /// <summary>How many ready-made tools a new job is shown by name (bug 191: was 40, most used first).</summary>
+    public const int AllToolsShown = 150;
+
+    /// <summary>Tools saved this many days ago or less come first in a job's list, newest first (bug 191).</summary>
+    public const int NewToolDays = 7;
 
     /// <summary>
     /// Every ready-made tool on this PC by name, for a new job (bug 135, 22 Nov 2026: six tools saved that day were never
-    /// run, since a job heard of a tool only when its task's words matched the tool's). "" when there are none.
+    /// run, since a job heard of a tool only when its task's words matched the tool's). Bug 191, 30 Dec 2026: only the 40
+    /// most used were shown, so the newest tools (used 0 times), saved for exactly the work left, never reached a job; now
+    /// every tool up to <see cref="AllToolsShown"/>, the ones saved in the last <see cref="NewToolDays"/> days first, each
+    /// with its inputs. "" when there are none.
     /// </summary>
-    public static string AllTools(IEnumerable<ReadyTool> tools)
+    public static string AllTools(IEnumerable<ReadyTool> tools, DateTime? now = null)
     {
-        var list = tools.OrderByDescending(t => t.Uses).ThenBy(t => t.Name, StringComparer.Ordinal).ToList();
+        var at = now ?? DateTime.Now;
+        bool IsNew(ReadyTool t) => t.Saved != default && t.Saved > at.AddDays(-NewToolDays);
+        var list = tools.OrderByDescending(IsNew).ThenByDescending(t => IsNew(t) ? t.Saved : DateTime.MinValue)
+            .ThenByDescending(t => t.Uses).ThenBy(t => t.Name, StringComparer.Ordinal).ToList();
         if (list.Count == 0) return "";
-        return "\n\nAll ready-made tools on this PC (run_learned_tool; list_learned_tools for their inputs): " +
-               string.Join("; ", list.Take(AllToolsShown).Select(t => t.Name + (t.Summary.Length > 0 ? " (" + OneLine(t.Summary, 60) + ")" : ""))) +
-               (list.Count > AllToolsShown ? $"; and {list.Count - AllToolsShown} more" : "") +
+        return "\n\nAll ready-made tools on this PC (run_learned_tool), newest first. Before writing any code, look for the step " +
+               "here: a tool runs at once, with nothing to write. " +
+               string.Join("; ", list.Take(AllToolsShown).Select(t => t.Name + (IsNew(t) ? " NEW" : "") +
+                   (t.Summary.Length > 0 ? " (" + OneLine(t.Summary, 100) + ")" : "") + Takes(t))) +
+               (list.Count > AllToolsShown ? $"; and {list.Count - AllToolsShown} more (list_learned_tools)" : "") +
                ". Use one wherever it does a step, before kept code or new code.";
     }
 
