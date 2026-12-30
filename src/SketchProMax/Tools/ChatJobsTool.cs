@@ -22,7 +22,8 @@ public sealed class ChatJobsTool : IRevitTool
         "give parts instead (one {title, task, kind} per part, which don't overlap) and facts (what you read that every part needs): they " +
         "all start at once. action=list shows every job with its " +
         "state and report. action=message sends a follow-up to job (its number): a running job gets it when its current run ends; a " +
-        "finished or stopped one carries on with it. action=stop stops job. Before starting a job, list the jobs: a follow-up that " +
+        "finished or stopped one carries on with it. action=stop stops job, with reason (said on its card): only when the user asked " +
+        "for it or its work is no longer wanted, never because it is slow or waits for Revit (it carries on by itself). Before starting a job, list the jobs: a follow-up that " +
         "belongs to an existing job goes there with action=message. start refuses a request that reads as a follow-up of an existing " +
         "job; call it again with new=true when it really is separate work. A job may call it too, to work with its teammates: action=list " +
         "shows them, action=ask with job and question gets what that job has found so far (forward=true also passes the question on, and it " +
@@ -39,6 +40,7 @@ public sealed class ChatJobsTool : IRevitTool
       "done_when": {"type": "string", "description": "start (and each part): the finish line, one to three conditions the job can check in the model, e.g. 'every sheet A-101 to A-120 has a filled title block and a plan view; issue_check passes'. The job checks them before it reports and says which held."},
       "job": {"type": "integer", "description": "message, stop and ask: the job's number."},
       "text": {"type": "string", "description": "message: what to tell the job, in full."},
+      "reason": {"type": "string", "description": "stop: why, in a few words the user reads on the job's card, e.g. 'you asked to stop the Berth 2 sheets'."},
       "parts": {"type": "array", "description": "start: divide the work, one job per part, all started at once (each part's task in full; the parts must not overlap, e.g. levels 1-3 and 4-6).", "items": {"type": "object", "properties": {"title": {"type": "string"}, "task": {"type": "string"}, "done_when": {"type": "string"}, "kind": {"type": "string", "enum": ["simple", "everyday", "hard"]}, "model": {"type": "string"}}, "required": ["title", "task"]}},
       "model": {"type": "string", "description": "start (and each part): the open model the job works on, its title as list_revit_models gives it, when several are open (also in another Revit window). Left out: the model active in this window."},
       "facts": {"type": "string", "description": "start with parts: what you already read from the model that every part needs (levels, grids, types, names, ids); each job gets it with its task."},
@@ -168,7 +170,13 @@ public sealed class ChatJobsTool : IRevitTool
             {
                 var number = Number(args);
                 if (number is null) return ToolResult.Error("Give the job's number in 'job'.");
-                var was = board.Stop(number.Value, now);
+                // Every stop says why on the job's card (bug 169: jobs stopped with nothing said, and the user saw them
+                // "stopping although nothing is stopping them").
+                var reason = (Str(args, "reason") ?? "").Trim();
+                if (reason.Length == 0)
+                    return ToolResult.Error("Say why in 'reason' (the user reads it on the job's card). Stop a job only when the user asked for it or its work " +
+                                            "is no longer wanted: a job that is slow, waits for Revit or was cut off carries on by itself.");
+                var was = board.Stop(number.Value, now, "the main chat stopped it: " + JobBoard.OneLine(reason, 160));
                 if (was is null) return ToolResult.Error($"There is no job {number}. " + board.Describe(limit));
                 ChatJobs.ChangedFor(jobKey);
                 return ToolResult.Ok(new

@@ -155,7 +155,7 @@ internal sealed partial class ChatPane
                 // By itself (the update is in, or waited too long): only the jobs paused for the update; Continue: all.
                 foreach (var job in board.PausedJobs(forUpdateOnly: !byUser))
                 {
-                    board.Message(job.Number, JobPause.CarryOn, now);
+                    board.Message(job.Number, job.PausedBy == JobPause.ForCutOff ? JobPause.CutOffCarryOn : JobPause.CarryOn, now);
                     count++;
                 }
                 JobsChanged();

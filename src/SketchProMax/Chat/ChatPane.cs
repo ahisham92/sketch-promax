@@ -144,9 +144,10 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         // Closed the normal way: an autopilot's run isn't carried on by a restart (the watcher starts no Revit).
         if (pane.Sessions.Any(s => s.Conv.Autopilot is { Active: true })) AutopilotShare.MarkClosed();
         pane.CloseBig();
-        pane.EndRuns("Revit closed, so this job stopped. Send it a message to carry on.", now: true);
+        // Its jobs are cut off, not stopped: they carry on by themselves when the model's chat opens again (bug 169).
+        pane.EndRuns("Revit closed while it worked", now: true);
         pane.StopBackground("Revit closed while this chat worked in the background, so it stopped here. Send your message again to carry on.",
-            "Revit closed, so this job stopped. Send it a message to carry on.", now: true);
+            "Revit closed while it worked", now: true);
         pane.Save();
         pane.ReleaseLeases();
         pane._engine?.KillNow();
@@ -862,6 +863,7 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
         _idle.Tick += (_, _) => RenewLeases(); // this window still holds its chats (bug 166)
         _idle.Tick += (_, _) => ShowUsage(); // a limit's reset time passing
         _idle.Tick += (_, _) => StallCheckAll(); // an answer stuck mid-stream, in any chat
+        _idle.Tick += (_, _) => UpdateHoldCheckAll(); // a held update that went in or waited too long lets waiting jobs start (bug 169)
         _saveSoon.Tick += (_, _) =>
         {
             _saveSoon.Stop();

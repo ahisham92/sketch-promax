@@ -50,8 +50,9 @@ internal static class UpdateResumeJobsTests
             running is { State: JobBoard.Stopped, Paused: true, PausedBy: JobPause.ForUpdate }, running.State + " " + running.PausedBy);
         var restart = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(conv))!;
         new JobBoard(restart.Jobs).AfterReload(now);
-        check("update resume: opened after a restart (not an update), waiting jobs stop as before",
-            restart.Jobs.First(j => j.Number == waiting.Number) is { State: JobBoard.Stopped, Paused: false }, "");
+        // Bug 169: nothing the user asked for stops a job, so a restart keeps a waiting job waiting too.
+        check("update resume: opened after a restart (not an update), waiting jobs still wait",
+            restart.Jobs.First(j => j.Number == waiting.Number) is { State: JobBoard.Queued, Paused: false }, "");
 
         // ---- A chat opened later (it wasn't up when the update went in): recent update-paused jobs only
         check("update resume: a chat opened later carries on its jobs paused for the update, not the user's",

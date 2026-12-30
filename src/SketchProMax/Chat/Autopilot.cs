@@ -323,12 +323,14 @@ internal static class Autopilot
     /// computer to press "try again", so a failure no longer ends the work there (31 Oct 2026: review jobs ended one after
     /// another with "Ended with a problem" and nothing done).
     /// </summary>
-    public static string? RetryMessage(ChatJob job)
+    /// Outside a run too (<paramref name="autopilot"/> false, bug 169): a job that ended with a problem nobody chose (its
+    /// process ended, it showed no progress, a tool kept failing) carries on by itself instead of waiting for the user.
+    public static string? RetryMessage(ChatJob job, bool autopilot = true)
     {
         if (job.State != JobBoard.Failed || job.AutoRetries >= MaxRetries) return null;
         var why = job.Summary;
         if (System.Text.RegularExpressions.Regex.IsMatch(why, @"usage limit", System.Text.RegularExpressions.RegexOptions.IgnoreCase) || LostAccess(why)) return null;
-        return $"[Autopilot, try {job.AutoRetries + 1} of {MaxRetries}] Your last run ended with a problem: " + Clip(JobBoard.OneLine(why, 400), 400) +
+        return $"[{(autopilot ? "Autopilot, try" : "Carrying on by itself, try")} {job.AutoRetries + 1} of {MaxRetries}] Your last run ended with a problem: " + Clip(JobBoard.OneLine(why, 400), 400) +
                " Try again now and finish your task. Carry on from where you stopped (what you found or changed stays); work " +
                "in smaller steps (fewer elements, views or sheets at a time); if a tool keeps failing, get the same thing " +
                "another way. Don't end without your report.";

@@ -22,10 +22,38 @@ internal static class JobPause
     /// </summary>
     public const string ForTakeover = "takeover";
 
+    /// <summary>
+    /// Why one job is paused when its run was cut off by something nobody asked for (bug 169, 30 Dec 2026, the owner: "I see
+    /// always jobs are stopping although nothing is stopping them"): Revit or the chat closed while it worked, the chat
+    /// opened again without the update's hand-over, or its Claude Code process ended by itself. It carries on by itself
+    /// (<see cref="CutOffCarryOn"/>) as soon as the window that holds its chat has it open; only the user's own Stop ends a job.
+    /// </summary>
+    public const string ForCutOff = "cutoff";
+
+    /// <summary>What a job cut off by something nobody asked for is told when it carries on by itself.</summary>
+    public const string CutOffCarryOn =
+        "Carry on with your task from where you stopped: your last run was cut off (Revit or the chat closed, or its process " +
+        "ended), nobody asked you to stop. First read back in the model what your last change did, then go on. Don't do anything twice.";
+
     /// <summary>What a taken-over job's call gets: nothing ran.</summary>
     public const string TakenOver =
         "The user took this job over to do it by hand in Revit, so nothing was run. Stop here: end your turn now with one short line " +
         "saying where you are and what you were about to do next. You will get a message when they hand it back.";
+
+    /// <summary>
+    /// How long jobs waiting to start wait for a newer version that waits for the jobs at work to finish (ChatPane.UpdateTick,
+    /// bug 169: an update no longer pauses jobs mid-work) before they start without it.
+    /// </summary>
+    public static readonly TimeSpan UpdateHoldMax = TimeSpan.FromMinutes(20);
+
+    public enum HoldGoes { Wait, Gone, GaveUp }
+
+    /// <summary>
+    /// A held update: <see cref="HoldGoes.Gone"/> once nothing newer is staged (it went in, or was withdrawn),
+    /// <see cref="HoldGoes.GaveUp"/> after <see cref="UpdateHoldMax"/>, else it waits.
+    /// </summary>
+    public static HoldGoes UpdateHoldEnds(string? staged, DateTime heldSince, DateTime now) =>
+        staged is null ? HoldGoes.Gone : now - heldSince >= UpdateHoldMax ? HoldGoes.GaveUp : HoldGoes.Wait;
 
     /// <summary>How long jobs paused for an update wait for it before they carry on without it.</summary>
     public static readonly TimeSpan UpdateGiveUp = TimeSpan.FromMinutes(10);
