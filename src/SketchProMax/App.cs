@@ -233,6 +233,8 @@ public sealed class App : IExternalApplication
             RunningCall.Version = Updater.CurrentText;
             RunningCall.Enabled = true;
             _ = Task.Run(() => { foreach (var line in RunningCall.Recover()) ActivityLog.Note("revit_closed_during", line); });
+            // The core before this one (an update in this same Revit) had the Lifeline window open: it opens again here.
+            try { UI.RecoverWindow.ReopenAfterUpdate(); } catch (Exception) { }
         }
     }
 
@@ -386,6 +388,8 @@ public sealed class App : IExternalApplication
         try { HeavyCommands.Stop(); } catch (Exception) { }
         try { Revit.LifelineWatch.Stop(); } catch (Exception) { }
         try { ChangeFile.Stop(); } catch (Exception) { }
+        // An open Lifeline window can't reach Revit once this core stops: the next core opens it again (bug 171).
+        try { UI.RecoverWindow.HandOver(); } catch (Exception) { }
         CentralAccess.Unwatch(app);
         UnattendedDialogs.Unwatch(app);
         PositionPrompt.Unwatch(app);

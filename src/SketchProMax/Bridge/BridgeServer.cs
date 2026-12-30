@@ -527,6 +527,10 @@ public sealed class BridgeServer
                 var code = CrashedCode.CodeOf(args);
                 if (CrashedCode.Refusal(tool.Name, code) is { } refused) return Ended(ToolResult.Error(refused));
                 if (CrashedCode.WholeModelScan(tool.Name, code) is { } split) return Ended(ToolResult.Error(split));
+                // A view Revit closed on is not changed again by itself, and annotations Revit refused there are not retried (bug 171).
+                var modelTitle = app.ActiveUIDocument.Document.Title;
+                if (tool.ModifiesModel && CrashedCode.ViewRefusal(tool.Name, modelTitle, args, code) is { } crashedView) return Ended(ToolResult.Error(crashedView));
+                if (tool.ModifiesModel && ViewGuard.Before(modelTitle, tool.Name, args, code, DateTime.UtcNow) is { } refusedAgain) return Ended(ToolResult.Error(refusedAgain));
                 var decision = Approvals.Decide(app, tool, args, fromChat, chat);
                 // A tool with its own approval dialog (the package plan, each redline) asks a normal change there instead.
                 var askHere = decision.Ask && !(decision.CanSilence && Approvals.OwnDialog(tool.Name));
@@ -546,6 +550,11 @@ public sealed class BridgeServer
                     });
                 }
                 finally { RunningCall.End(); }
+                if (tool.ModifiesModel && result.IsError)
+                {
+                    var errors = FailureGuard.LastErrors.Concat(result.Text.Split('\n').Where(l => ViewGuard.KindOf(l) is not null)).ToList();
+                    if (ViewGuard.Refused(modelTitle, tool.Name, args, errors, DateTime.UtcNow) is { } skipThem) result = result with { Text = result.Text + "\n" + skipThem };
+                }
                 result = Revit.AutoSync.Noted(result);
                 // Revit closed during a call before this start: the chat hears it once, with its next answer (bug 139).
                 if (CrashedCode.TakeNote() is { } closed) result = result with { Text = "Sketch ProMax: " + closed + "\n\n" + result.Text };

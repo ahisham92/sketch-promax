@@ -78,6 +78,9 @@ public static class FailureGuard
         finally { Probing--; }
     }
 
+    /// <summary>What Revit refused during the last <see cref="Run"/> (for <see cref="ViewGuard"/>).</summary>
+    internal static IReadOnlyList<string> LastErrors => Errors.ToArray();
+
     /// <summary>Runs a tool with the guard on and folds what Revit refused into its result.</summary>
     public static ToolResult Run(Func<ToolResult> tool)
     {

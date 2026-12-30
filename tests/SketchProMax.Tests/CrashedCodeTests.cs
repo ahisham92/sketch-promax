@@ -39,6 +39,25 @@ internal static class CrashedCodeTests
             var note = CrashedCode.TakeNote() ?? "";
             check("crashed code: the chat is told once that Revit closed during the call", note.Contains("Revit closed by itself while run_revit_query_code") && note.Contains("Big model") && CrashedCode.TakeNote() is null, note);
 
+            // Bug 168: a learned tool Revit closed during, while it changed a copied view.
+            CrashedCode.ResetForTest();
+            var viewArgs = new Dictionary<string, JsonElement> { ["src_view_id"] = JsonSerializer.SerializeToElement(1001), ["dst_view_id"] = JsonSerializer.SerializeToElement(2002) };
+            RunningCall.Begin("the chat", "reannotate_copy_sample", "Sample quay", viewArgs);
+            File.Copy(left, gone, true);
+            RunningCall.Clear();
+            RunningCall.Recover(1, _ => false, CrashedCode.Remember);
+            var viewNote = CrashedCode.TakeNote() ?? "";
+            check("crashed view: the chat is told which views Revit closed on, and not to go back", viewNote.Contains("2002") && viewNote.Contains("Don't go back"), viewNote);
+            var again = CrashedCode.ViewRefusal("reannotate_copy_sample", "Sample quay", new Dictionary<string, JsonElement> { ["dst_view_id"] = JsonSerializer.SerializeToElement(2002) }, "") ?? "";
+            check("crashed view: a call changing that view after the restart is held", again.StartsWith("Not run: Revit closed") && again.Contains("user_asked_retry"), again);
+            check("crashed view: another tool changing it is held too", CrashedCode.ViewRefusal("add_spot_elevations", "Sample quay", new Dictionary<string, JsonElement> { ["view_id"] = JsonSerializer.SerializeToElement(2002) }, "") is not null, "");
+            check("crashed view: the source view it copied from is not held", CrashedCode.ViewRefusal("add_spot_elevations", "Sample quay", new Dictionary<string, JsonElement> { ["view_id"] = JsonSerializer.SerializeToElement(1001) }, "") is null, "");
+            check("crashed view: code naming that view is held", CrashedCode.ViewRefusal("run_revit_code", "Sample quay", new Dictionary<string, JsonElement>(), "doc.GetElement(new ElementId(2002))") is not null, "");
+            check("crashed view: other views run", CrashedCode.ViewRefusal("reannotate_copy_sample", "Sample quay", new Dictionary<string, JsonElement> { ["dst_view_id"] = JsonSerializer.SerializeToElement(3003) }, "") is null, "");
+            check("crashed view: another model runs", CrashedCode.ViewRefusal("reannotate_copy_sample", "Other model", new Dictionary<string, JsonElement> { ["dst_view_id"] = JsonSerializer.SerializeToElement(2002) }, "") is null, "");
+            check("crashed view: the user asking in words runs it", CrashedCode.ViewRefusal("reannotate_copy_sample", "Sample quay", new Dictionary<string, JsonElement> { ["dst_view_id"] = JsonSerializer.SerializeToElement(2002), ["user_asked_retry"] = JsonSerializer.SerializeToElement(true) }, "") is null, "");
+            check("crashed view: the hold ends after three days", CrashedCode.ViewRefusal("reannotate_copy_sample", "Sample quay", new Dictionary<string, JsonElement> { ["dst_view_id"] = JsonSerializer.SerializeToElement(2002) }, "", DateTime.Now.AddDays(4)) is null, "");
+
             CrashedCode.ResetForTest();
             var held = CrashedCode.WholeModelScan("run_revit_query_code", scan) ?? "";
             check("whole-model scan: every parameter of every element and every schedule cell is held once", held.StartsWith("Not run yet") && held.Contains("every cell of every schedule"), held);
