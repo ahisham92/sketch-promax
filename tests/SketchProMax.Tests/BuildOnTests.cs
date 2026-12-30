@@ -120,7 +120,7 @@ internal static class BuildOnTests
             && File.ReadAllText(Path.Combine(Root(), "src/SketchProMax/Bridge/BridgeServer.cs")).Contains("RevitTargets.StartFromFor = WorkedCode.StartFromFor;"), "");
     }
 
-    private static string Root()
+    internal static string Root()
     {
         var dir = AppContext.BaseDirectory;
         while (dir is not null && !Directory.Exists(Path.Combine(dir, "src", "SketchProMax"))) dir = Path.GetDirectoryName(dir);

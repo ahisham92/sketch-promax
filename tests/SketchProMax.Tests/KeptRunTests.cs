@@ -56,6 +56,38 @@ internal static class KeptRunTests
             ReferenceEquals(KeptRun.Arguments("run_revit_code", written, out _, Lookup, Step), written)
             && ReferenceEquals(KeptRun.Arguments("tag_elements_in_view", sent, out _, Lookup, Step), sent), "");
 
+        // Berth to berth (bug 172): the earlier berths' code steps come as ready calls with the berths swapped.
+        check("berths: read from a job title in its usual forms",
+            string.Join(",", JobRecipes.BerthsOf("B4-6 structure to 7-14 pattern")!) == "4,5,6"
+            && string.Join(",", JobRecipes.BerthsOf("B7-11 decks: top falls to front beam")!) == "7,8,9,10,11"
+            && string.Join(",", JobRecipes.BerthsOf("Berths 9 and 10 pile heads")!) == "9,10"
+            && string.Join(",", JobRecipes.BerthsOf("B9&10 tidy voids")!) == "9,10"
+            && string.Join(",", JobRecipes.BerthsOf("Berth 2 issue_check fixes")!) == "2"
+            && JobRecipes.BerthsOf("Working plan clouds review") is null, "");
+        var swapped = JobRecipes.SwapBerths(Kept, new SortedSet<int> { 7, 8, 9, 10, 11 }, new SortedSet<int> { 4, 5, 6 });
+        check("berths: the code's set of the earlier berths becomes the new berths, and nothing else",
+            swapped.Count == 1 && swapped[0].Old == "{\"7\",\"8\",\"9\",\"10\",\"11\"}" && swapped[0].New == "{\"4\",\"5\",\"6\"}"
+            && JobRecipes.SwapBerths(Kept, new SortedSet<int> { 1, 2 }, new SortedSet<int> { 3 }).Count == 0, string.Join(" ", swapped));
+        var recipe = new JobRecipes.Recipe { Key = "k9", Title = "B7-11 decks slope", Task = "Slope the decks.", Ended = new DateTime(2026, 10, 30), Passed = true };
+        var steps = new List<JobRecipes.Step>
+        {
+            new("run_revit_query_code", "Read the decks", JsonSerializer.Serialize(new { description = "Read the decks", code = Kept })),
+            new("tag_elements_in_view", "Tag", "{\"view_id\":5}"),
+        };
+        var ready = JobRecipes.Hint(recipe, steps, "B4-6 decks slope", "Slope the Berth 4-6 decks.");
+        check("berths: a job for other berths gets each code step of the earlier job as a ready call with the berths swapped",
+            ready.Contains("ready for berths 4,5,6: run_revit_query_code from=\"k9#1\" replace=[{\"old\":\"{\\\"7\\\",\\\"8\\\",\\\"9\\\",\\\"10\\\",\\\"11\\\"}\",\"new\":\"{\\\"4\\\",\\\"5\\\",\\\"6\\\"}\"}]")
+            && !ready.Contains("k9#2\" replace") && ready.Contains("send it as it is"), ready);
+        check("berths: the same berths, or no new title, give no ready lines",
+            !JobRecipes.Hint(recipe, steps, "B7-11 decks slope again", "").Contains("ready for") && !JobRecipes.Hint(recipe, steps).Contains("ready for"), "");
+
+        var jobs = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Bridge/Jobs.cs"));
+        var server = File.ReadAllText(Path.Combine(BuildOnTests.Root(), "src/SketchProMax/Bridge/BridgeServer.cs"));
+        check("wait_for_job (bug 172): with no job named it waits for the caller's own call, and says when that result was given already",
+            jobs.Contains("public static Job? FindFor(string? owner)") && jobs.Contains("nothing of yours is running")
+            && server.Contains("job.Owner = fromChat ? jobKey : null;") && server.Contains("WaitForJobTool.AnswerAsync(new ToolArgs(args), ct, fromChat ? jobKey : null)")
+            && server.Contains("job.Delivered = true;"), "");
+
         check("kept run: the how-to line names the id and from/replace", KeptRun.HowTo("c7fa45fc").Contains("from=\"c7fa45fc\"") && KeptRun.HowTo("x").Contains("replace="), "");
     }
 }
