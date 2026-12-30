@@ -55,7 +55,7 @@ public sealed class SettingsWindow : Window
     private readonly ComboBox _jobBudget = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _jobReview = new() { MinHeight = 26, MinWidth = 200, Margin = new Thickness(6, 0, 6, 0) };
     private readonly CheckBox _autoSync = Check("Synchronize with central after every");
-    private readonly CheckBox _giveWay = Check("Jobs wait while I work in Revit (Revit stays free for me; they carry on when I pause)");
+    private readonly CheckBox _giveWay = Check("Jobs wait while I answer in the chat or edit the model, and never freeze Revit more than 10 s while I work");
     private readonly CheckBox _autopilotWeekly = Check("When a weekly limit pauses the autopilot, carry on by itself when the week resets");
     private readonly ComboBox _handover = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
     private readonly ComboBox _apJob = new() { MinHeight = 26, MinWidth = 64, Margin = new Thickness(6, 0, 6, 0) };
@@ -479,7 +479,7 @@ public sealed class SettingsWindow : Window
         page.Children.Add(LimitRow("A job carries on in a fresh conversation every", Place("ChatJobHandoverSteps", _handover), "steps (keeps each step quick; 40 is usual)",
             "A long job re-reads its whole conversation at every step, so it gets slower. After this many steps it carries on in a fresh conversation that has everything you said, what it did and what is left, word for word. It never hands over in the middle of a change."));
         _giveWay.Margin = new Thickness(0, 8, 0, 0);
-        AutomationProperties.SetHelpText(_giveWay, "While you use the mouse or keyboard in Revit, no job starts a step and auto sync waits; a job step that holds Revit when you start working stops and is done again in smaller steps once you pause for a few seconds.");
+        AutomationProperties.SetHelpText(_giveWay, "Moving around the model never holds the jobs. While you type or click in the chat, or place, sketch or edit something, no job starts a step. A job step that holds Revit 10 s while you work stops and is done in smaller steps. Auto sync waits while you use Revit.");
         page.Children.Add(Place("JobsGiveWay", _giveWay));
         page.Children.Add(SubHeading("Synchronize with central"));
         var syncRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };

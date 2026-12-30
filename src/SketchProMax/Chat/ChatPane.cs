@@ -410,6 +410,10 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
     private ChatPane(Conversation? sample)
     {
         Brand.UseTheme(this);
+        // Typing, clicking or scrolling in the chat: the jobs' next Revit steps wait, so the pane stays smooth (Revit.GiveWay, bug 180).
+        PreviewKeyDown += (_, _) => Revit.GiveWay.ChatTouched();
+        PreviewMouseDown += (_, _) => Revit.GiveWay.ChatTouched();
+        PreviewMouseWheel += (_, _) => Revit.GiveWay.ChatTouched();
         Resources.MergedDictionaries.Add(ChatUi.Styles());
         // The animation setting (or Windows' Show animations) changed: hover fades follow at once, no restart needed.
         ChatUi.WatchWindows();
