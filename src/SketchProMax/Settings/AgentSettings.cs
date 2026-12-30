@@ -98,6 +98,12 @@ public sealed class AgentSettings
     /// </summary>
     public bool JobsGiveWay { get; set; } = true;
 
+    /// <summary>
+    /// Jobs' reads go to a reader copy: a second, minimized Revit with a detached copy of a workshared model, opened only
+    /// while jobs work and the PC has the memory (Revit.ReaderCopy, bug 195). Off by default until tried.
+    /// </summary>
+    public bool JobsReaderCopy { get; set; }
+
     /// <summary>After how many changes auto sync synchronizes: 250 by default, 20 to 5000.</summary>
     public int AutoSyncChanges { get; set; } = 250;
 

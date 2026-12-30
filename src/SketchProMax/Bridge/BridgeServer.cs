@@ -279,7 +279,7 @@ public sealed class BridgeServer
                     if (answered) _lastDocuments = await lookup.ConfigureAwait(false);
                     // Not answered and nothing of ours running: say what holds Revit (a dialog, a long operation, an edit mode).
                     var blocked = answered || busy ? null : Blocked(_dispatcher.Blocker());
-                    return JsonSerializer.Serialize(new { ok = true, pid = SessionId, revitVersion = _revitVersion, busy, blocked, documents = _lastDocuments });
+                    return JsonSerializer.Serialize(new { ok = true, pid = SessionId, revitVersion = _revitVersion, busy, blocked, documents = _lastDocuments, reader = Revit.ReaderCopy.PingInfo() });
 
                 case "activate_document":
                     var wanted = root.GetProperty("title").GetString() ?? "";
@@ -548,6 +548,9 @@ public sealed class BridgeServer
                 // changes per the approval level, unless the task is approved or the user said not to ask about the tool
                 // again. From the chat this dialog is the only prompt the user sees (Claude Code runs there without its own).
                 // Before anyone is asked to approve it: code that closed Revit before is refused, and a whole-model scan is held once to be split (bug 139).
+                // The reader copy answers reads only, and never saves (bug 195).
+                if (Revit.ReaderCopy.IsReader && tool.ModifiesModel)
+                    return Ended(ToolResult.Error("This is the reader copy, which only reads: make changes in the user's Revit (call without from_copy)."));
                 var code = CrashedCode.CodeOf(args);
                 if (CrashedCode.Refusal(tool.Name, code) is { } refused) return Ended(ToolResult.Error(refused));
                 if (CrashedCode.WholeModelScan(tool.Name, code) is { } split) return Ended(ToolResult.Error(split));
@@ -559,7 +562,7 @@ public sealed class BridgeServer
                 if (tool.ModifiesModel && ViewGuard.Before(modelTitle, tool.Name, args, code, DateTime.UtcNow) is { } refusedAgain) return Ended(ToolResult.Error(refusedAgain));
                 var decision = Approvals.Decide(app, tool, args, fromChat, chat);
                 // A tool with its own approval dialog (the package plan, each redline) asks a normal change there instead.
-                var askHere = decision.Ask && !(decision.CanSilence && Approvals.OwnDialog(tool.Name));
+                var askHere = !Revit.ReaderCopy.IsReader && decision.Ask && !(decision.CanSilence && Approvals.OwnDialog(tool.Name));
                 Approvals.Call = new Approvals.CallState(decision, chat, askHere);
                 if (askHere && !Approvals.Ask(tool, args, decision, chat)) return Ended(ToolResult.Error("The user rejected this change in Revit. Ask them how to proceed."));
                 RunningCall.Begin(fromChat ? "the chat" : "Claude", tool.Name, app.ActiveUIDocument.Document.Title, args);
