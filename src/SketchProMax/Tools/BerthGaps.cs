@@ -135,6 +135,11 @@ internal static class BerthGaps
         /// <summary>The berth sheets, their views and schedules: few elements, read whole each run.</summary>
         private void ReadSheets(Document doc)
         {
+            // Schedules on sheets from one collector of the whole model, by the sheet that owns them. A collector of one sheet's
+            // view (FilteredElementCollector(doc, sheetId)) makes Revit draw the sheet and every view on it first: on 30 Dec 2026
+            // that drew every berth's sheets in one Revit call that held a big model for over 9 minutes and couldn't be stopped (bug 196).
+            var schedules = new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>()
+                .Where(si => !si.IsTitleblockRevisionSchedule).GroupBy(si => si.OwnerViewId.Value).ToDictionary(g => g.Key, g => g.ToList());
             foreach (var sheet in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>())
             {
                 if (sheet.IsPlaceholder || SubmissionFormat.Parse(sheet.SheetNumber) is not { Berth: > 0 } at) continue;
@@ -148,8 +153,8 @@ internal static class BerthGaps
                     var title = view.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.AsString() is { Length: > 0 } t ? t : view.Name;
                     Placed.Add((at.Berth, at.Series, "view: " + SheetContentMath.General(title)));
                 }
-                foreach (var si in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
-                    if (!si.IsTitleblockRevisionSchedule) Placed.Add((at.Berth, at.Series, "schedule: " + SheetContentMath.General(si.Name)));
+                if (schedules.TryGetValue(sheet.Id.Value, out var onSheet))
+                    foreach (var si in onSheet) Placed.Add((at.Berth, at.Series, "schedule: " + SheetContentMath.General(si.Name)));
             }
         }
 
