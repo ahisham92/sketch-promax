@@ -136,6 +136,7 @@ WorkedCodeTests.Run((name, ok, detail) => Check(name, ok, detail));
 BuildOnTests.Run((name, ok, detail) => Check(name, ok, detail));
 BuildOnEarlierTests.Run((name, ok, detail) => Check(name, ok, detail));
 AwayTests.Run((name, ok, detail) => Check(name, ok, detail));
+AwaySummaryTests.Run((name, ok, detail) => Check(name, ok, detail));
 JobPauseTests.Run((name, ok, detail) => Check(name, ok, detail));
 UpdateResumeJobsTests.Run((name, ok, detail) => Check(name, ok, detail));
 ChatQuestionsTests.Run((name, ok, detail) => Check(name, ok, detail));
