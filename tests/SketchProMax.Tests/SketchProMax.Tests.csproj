@@ -86,6 +86,7 @@
     <Compile Include="../../src/SketchProMax/UI/CoreRibbonManifest.cs" Link="CoreRibbonManifest.cs" />
     <Compile Include="../../src/SketchProMax/UI/ResultView.cs" Link="ResultView.cs" />
     <Compile Include="../../src/SketchProMax/UI/Favourites.cs" Link="Favourites.cs" />
+    <Compile Include="../../src/SketchProMax/UI/PaneFill.cs" Link="PaneFill.cs" />
     <Compile Include="../../src/SketchProMax/UI/LoaderCompat.cs" Link="LoaderCompat.cs" />
     <Compile Include="../../src/SketchProMax/Revit/RevitBlock.cs" Link="RevitBlock.cs" />
     <Compile Include="../../src/SketchProMax/Revit/RunningCall.cs" Link="RunningCall.cs" />
