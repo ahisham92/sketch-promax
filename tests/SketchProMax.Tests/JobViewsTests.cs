@@ -1,6 +1,6 @@
 using SketchProMax.Revit;
 
-/// <summary>Bug 191: a job step leaves no view open and says what it changed.</summary>
+/// <summary>Bug 192: a job step leaves no view open and says what it changed.</summary>
 internal static class JobViewsTests
 {
     public static void Run(Action<string, bool, string> check)

@@ -95,14 +95,17 @@ public abstract class RevitCodeToolBase : IRevitTool
     {
         var (code, description) = (args.String("code"), args.String("description"));
         if (TimedOutCode.IsStopped(result.Text)) return result;
+        // A ready-made tool that does this work, so the next berth runs it instead of new code (bug 191).
+        var tool = "";
+        try { tool = LearnedTools.PointerFor(description) is { Length: > 0 } p ? "\n\n" + p : ""; } catch (Exception) { tool = ""; }
         if (result.IsError)
-            return WorkedCode.PointerFor(description, code) is { Length: > 0 } pointer ? result with { Text = result.Text + "\n\n" + pointer } : result;
+            return WorkedCode.PointerFor(description, code) is { Length: > 0 } pointer ? result with { Text = result.Text + "\n\n" + pointer + tool } : tool.Length > 0 ? result with { Text = result.Text + tool } : result;
         var model = "";
         try { model = app.ActiveUIDocument?.Document?.Title ?? ""; } catch (Exception) { /* no model name */ }
         WorkedCode.Note(code, description, Name, args.OptBool("own_transactions"), model);
         // Its own id, so the next berth, view or sheet runs this code by name instead of typing it again (bug 179).
         var ran = KeptRun.Ran.Note(KeptRun.Ran.Folder, code, description, args.OptBool("own_transactions"), DateTime.UtcNow) is { } id ? "\n\n" + KeptRun.Ran.Line(id) : "";
-        return CodeRepeats.Note(code, description) is { } tip ? result with { Text = result.Text + ran + "\n\n" + tip } : ran.Length > 0 ? result with { Text = result.Text + ran } : result;
+        return CodeRepeats.Note(code, description) is { } tip ? result with { Text = result.Text + ran + tool + "\n\n" + tip } : ran.Length + tool.Length > 0 ? result with { Text = result.Text + ran + tool } : result;
     }
 
     /// <summary>

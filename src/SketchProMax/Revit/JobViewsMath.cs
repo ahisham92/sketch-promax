@@ -1,7 +1,7 @@
 namespace SketchProMax.Revit;
 
 /// <summary>
-/// Views a job step opened are closed when the step ends, and a change says what it changed (bug 191, 30 Dec 2026: in a
+/// Views a job step opened are closed when the step ends, and a change says what it changed (bug 192, 30 Dec 2026: in a
 /// port model most of the time jobs held Revit applying changes went into Revit redrawing open views and sheets,
 /// 7-17 s for one sheet after one small change, and every view tab a step leaves open is redrawn after every later
 /// change). Pure (the tests compile it).

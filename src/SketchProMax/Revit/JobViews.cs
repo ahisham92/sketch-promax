@@ -4,7 +4,7 @@ using SketchProMax.Tools;
 
 namespace SketchProMax.Revit;
 
-/// <summary>Around a parallel job's tool call, on Revit's thread (<see cref="JobViewsMath"/>, bug 191).</summary>
+/// <summary>Around a parallel job's tool call, on Revit's thread (<see cref="JobViewsMath"/>, bug 192).</summary>
 internal static class JobViews
 {
     internal sealed record Before(List<long> Open, long Active, string Watch, DateTime At);
