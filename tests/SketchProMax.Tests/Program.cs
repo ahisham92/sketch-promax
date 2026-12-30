@@ -123,6 +123,7 @@ ChatHistoryTests.Run((name, ok, detail) => Check(name, ok, detail));
 ChatSwitchTests.Run((name, ok, detail) => Check(name, ok, detail));
 ChatRecallTests.Run((name, ok, detail) => Check(name, ok, detail));
 ChatHandoverTests.Run((name, ok, detail) => Check(name, ok, detail));
+ChatLeaseTests.Run((name, ok, detail) => Check(name, ok, detail));
 SavedPromptTests.Run((name, ok, detail) => Check(name, ok, detail));
 PromptBriefTests.Run((name, ok, detail) => Check(name, ok, detail));
 PromptLibraryTests.Run((name, ok, detail) => Check(name, ok, detail));

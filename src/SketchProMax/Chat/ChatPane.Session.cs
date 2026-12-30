@@ -18,6 +18,8 @@ internal sealed partial class ChatPane
     private sealed class ChatSession(Conversation conv)
     {
         public Conversation Conv = conv;
+        /// <summary>The note that another Revit window runs this chat's jobs was shown (ChatLease, bug 166).</summary>
+        public bool HeldNoted;
         public ChatEngine? Engine;
         public Turn? Turn;
         /// <summary>Holds phone answers a moment while more of the same batch are being answered (PhoneTabAnswered).</summary>

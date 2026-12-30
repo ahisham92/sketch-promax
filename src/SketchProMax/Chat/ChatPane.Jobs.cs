@@ -259,6 +259,7 @@ internal sealed partial class ChatPane
     private void ResumeLeftPaused()
     {
         if (_sample || _board is not { } board || JobPause.On) return;
+        if (!HoldsChat()) return; // the other Revit window with this chat open carries them on (bug 166)
         var now = DateTime.UtcNow;
         var jobs = board.LeftPausedByUpdate(now);
         if (jobs.Count == 0) return;
@@ -429,6 +430,45 @@ internal sealed partial class ChatPane
         }, DispatcherPriority.Background);
     }
 
+    /// <summary>
+    /// This Revit window holds the shown or worked-in chat (ChatLease): taken when free, renewed when already its own.
+    /// False while another running Revit window holds it; then this window starts and carries on none of its jobs, so the
+    /// same work isn't done twice on the model (bug 166, 30 Dec 2026: two windows on one central both ran jobs 2
+    /// and 3). The chat says so once.
+    /// </summary>
+    private bool HoldsChat()
+    {
+        if (_sample) return true;
+        var file = ChatStore.PathOf(_conv);
+        if (ChatLease.Take(file))
+        {
+            _s.HeldNoted = false;
+            return true;
+        }
+        if (!_s.HeldNoted)
+        {
+            _s.HeldNoted = true;
+            Note("Another Revit window has this chat open, so its jobs run there and not here too. Follow them in that window. " +
+                "If that window closes, they carry on here within a few minutes.");
+            Tools.ActivityLog.Note("chat_held_elsewhere", $"{_conv.Title}: jobs left to Revit process {ChatLease.Holder(file)}");
+        }
+        return false;
+    }
+
+    /// <summary>Every minute: this window says again that it holds each chat it has open (ChatLease.Fresh).</summary>
+    private void RenewLeases()
+    {
+        if (_sample || _handedOver) return;
+        foreach (var s in Sessions) ChatLease.Take(ChatStore.PathOf(s.Conv));
+    }
+
+    /// <summary>Revit closing: another window may run these chats' jobs at once.</summary>
+    private void ReleaseLeases()
+    {
+        if (_sample) return;
+        foreach (var s in Sessions) ChatLease.Release(ChatStore.PathOf(s.Conv));
+    }
+
     /// <summary>Starts the jobs waiting to start, while fewer than the Settings' number run (never in a Simple chat).</summary>
     private void PumpJobs()
     {
@@ -437,6 +477,7 @@ internal sealed partial class ChatPane
         if (Run is { Updating.Length: > 0 }) return; // nor one waiting for an update to go in
         if (_s.UpdateHold.Length > 0) return; // nor a chat whose jobs let a newer version go in (UpdateTick)
         if (JobPause.On) return; // nor while paused (Pause all, or for an update)
+        if (!HoldsChat()) return; // nor a chat another Revit window has open and runs the jobs of (bug 166)
         if (Run is { State: AutopilotRun.Planning or AutopilotRun.Approval }) _board.ReadOnlyUntilStarted(); // reading before the plan is approved
         foreach (var (job, message) in _board.ToStart(ChatJobs.Limit, DateTime.UtcNow)) _ = StartRun(job, message);
         if (_runs.Count > 0) StartJobClock();

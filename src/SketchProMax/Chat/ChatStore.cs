@@ -31,6 +31,9 @@ internal static class ChatStore
     private static string FileFor(Conversation conv) =>
         Path.Combine(Folder, Hash(conv.Key) + (conv.Id.Length > 0 ? "-" + conv.Id : "") + ".json");
 
+    /// <summary>Where a chat is saved (ChatLease names the Revit window that holds it beside this file).</summary>
+    internal static string PathOf(Conversation conv) => FileFor(conv);
+
     /// <summary>The kind a new chat gets (ChatTypes): the Settings default, which the pane keeps up to date.</summary>
     internal static volatile string NewType = ChatTypes.Coordinator;
 
