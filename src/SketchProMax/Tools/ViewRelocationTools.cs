@@ -36,6 +36,16 @@ internal sealed record ViewFrame(XYZ Origin, XYZ Right, XYZ Up, XYZ Normal)
         var v = Vector(r.Tx, r.Ty);
         if (!v.IsZeroLength()) ElementTransformUtils.MoveElement(doc, id, v);
     }
+
+    /// <summary>The same motion for many elements in one rotate and one move (one regeneration instead of one per element).</summary>
+    public void ApplyMany(Document doc, ICollection<ElementId> ids, Rigid2 r)
+    {
+        if (ids.Count == 0) return;
+        if (Math.Abs(r.Angle) > 1e-9)
+            ElementTransformUtils.RotateElements(doc, ids, Line.CreateBound(Origin, Origin + Normal), r.Angle);
+        var v = Vector(r.Tx, r.Ty);
+        if (!v.IsZeroLength()) ElementTransformUtils.MoveElements(doc, ids, v);
+    }
 }
 
 /// <summary>Rigid motion in a view's 2D frame: p' = Rot(Angle) p + (Tx, Ty). Lengths in internal feet.</summary>
@@ -306,6 +316,7 @@ internal static class ViewRelocation
         var dims = new List<long>();
         var unknown = 0;
         var toCheck = new List<(Snap Snap, Element E)>();
+        var toMove = new List<(Snap S, Element E, Rigid2 Back)>();
         foreach (var s in snaps)
         {
             var e = doc.GetElement(s.Id);
@@ -321,14 +332,31 @@ internal static class ViewRelocation
                 failed.Add(new { id = s.Id.Value, category = s.Category, reason = locked });
                 continue;
             }
+            toMove.Add((s, e, Back(now, s.Local)));
+        }
+        // What stayed behind all stayed behind the same way: moved together, one rotate and one move per motion (bug 186:
+        // moving 1,300 elements one at a time held Revit 60-80 s, a regeneration and an auto-join check after each).
+        foreach (var bucket in toMove.GroupBy(m => DetailingPartsMath.MotionKey(m.Back.Angle, m.Back.Tx, m.Back.Ty)))
+        {
+            var items = bucket.ToList();
             try
             {
-                frame.Apply(doc, s.Id, Back(now, s.Local));
-                toCheck.Add((s, e));
+                frame.ApplyMany(doc, items.Select(i => i.S.Id).ToList(), items[0].Back);
+                toCheck.AddRange(items.Select(i => (i.S, i.E)));
+                continue;
             }
-            catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+            catch (Autodesk.Revit.Exceptions.ApplicationException) { /* one at a time, so one refusal doesn't stop the rest */ }
+            foreach (var (snap, e, back) in items)
             {
-                failed.Add(new { id = s.Id.Value, category = s.Category, reason = ex.Message });
+                try
+                {
+                    frame.Apply(doc, snap.Id, back);
+                    toCheck.Add((snap, e));
+                }
+                catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+                {
+                    failed.Add(new { id = snap.Id.Value, category = snap.Category, reason = ex.Message });
+                }
             }
         }
         if (toCheck.Count > 0)
@@ -443,9 +471,7 @@ public sealed class DuplicateViewToLocationTool : IRevitTool
         "target point, or onto a plan line. The copy keeps the source view's look direction, depth, crop, scale and " +
         "template; with_detailing (default) also copies its view-specific detailing, and elements that would not " +
         "follow the moved view (generic annotations) are put back in place. Moves the view's marker (viewer), which " +
-        "is what Revit needs; move_copy_rotate on a view id does nothing. Returns the new view. With more than 120 " +
-        "detailing elements the view is made first and its detailing copied in parts: when detailing.next is set, call " +
-        "copy_view_detailing as it says until nothing is left.";
+        "is what Revit needs; move_copy_rotate on a view id does nothing. Returns the new view.";
     public string PropertiesJson => "{" + """
       "view_id": {"type": "integer", "description": "The section / elevation / detail view to duplicate."},
       "mode": {"type": "string", "enum": ["with_detailing", "duplicate"], "description": "with_detailing (default) copies annotation and detailing too; duplicate copies the view only."},
@@ -462,12 +488,6 @@ public sealed class DuplicateViewToLocationTool : IRevitTool
         if (!source.CanViewBeDuplicated(option)) return ToolResult.Error($"'{source.Name}' can't be duplicated that way.");
         var notes = new List<string>();
         var place = ViewRelocation.ReadPlacement(doc, source, args, notes);
-
-        // A view with a lot of detailing (bug 186: a slab reinforcement view, 60-80 s a copy): the view first, then its
-        // detailing a few seconds at a time (copy_view_detailing's parts), each placed at the same spot in the view.
-        if (option == ViewDuplicateOption.WithDetailing && ViewRelocation.Detailing(doc, source) is { } many
-            && DetailingParts.Needed(many.Count))
-            return InParts(doc, source, place, many.Select(e => e.Id).ToList(), args, notes);
 
         // A copied dimension whose references don't show in the moved copy made Revit refuse the whole copy at commit
         // ("One or more dimension references are or have become invalid", five times in one chat): those dimensions are
@@ -502,40 +522,6 @@ public sealed class DuplicateViewToLocationTool : IRevitTool
             source = new { id = source.Id.Value, name = source.Name },
             location = where,
             detailing,
-            notes = notes.Count == 0 ? null : notes,
-        });
-    }
-
-    private static ToolResult InParts(Document doc, View source, ViewRelocation.Placement place, List<ElementId> detailing, ToolArgs args, List<string> notes)
-    {
-        View copy;
-        object where;
-        string name;
-        using (var t = new Transaction(doc, "Sketch ProMax: Duplicate view to location"))
-        {
-            t.Start();
-            copy = (View)doc.GetElement(source.Duplicate(ViewDuplicateOption.Duplicate));
-            doc.Regenerate();
-            if (copy.ViewDirection.DotProduct(source.ViewDirection) < 0.999)
-                notes.Add("Revit flipped the copy's direction on duplication; check it.");
-            where = ViewRelocation.Move(doc, copy, place, notes);
-            name = ViewKit.Finish(doc, copy, args.OptString("name"), null, null);
-            if (t.Commit() != TransactionStatus.Committed)
-                return ToolResult.Error("Revit did not accept the copy, so nothing was changed.");
-        }
-        object parts;
-        try { parts = DetailingParts.Start(doc, source, copy, detailing, Rigid2.Identity, []); }
-        catch (Exception ex) when (ex is InvalidOperationException or Autodesk.Revit.Exceptions.ApplicationException)
-        {
-            parts = new { copied = 0, error = ex.Message, note = $"The view was made without its detailing. Copy it with copy_view_detailing (source_view_id {source.Id.Value}, target_view_id {copy.Id.Value}) once that is fixed." };
-        }
-        return ToolResult.Ok(new
-        {
-            id = copy.Id.Value,
-            name,
-            source = new { id = source.Id.Value, name = source.Name },
-            location = where,
-            detailing = parts,
             notes = notes.Count == 0 ? null : notes,
         });
     }

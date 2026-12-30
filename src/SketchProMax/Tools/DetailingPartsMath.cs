@@ -69,6 +69,13 @@ internal static class DetailingPartsMath
         return part;
     }
 
+    /// <summary>
+    /// Elements that need the same motion share this key (angle to 0.00001 rad, shift to 0.3 mm), so they are moved in one
+    /// go (ViewRelocation.Follow, bug 186). Lengths in Revit's internal feet.
+    /// </summary>
+    public static (long, long, long) MotionKey(double angle, double tx, double ty) =>
+        ((long)Math.Round(angle * 1e5), (long)Math.Round(tx * 1000), (long)Math.Round(ty * 1000));
+
     /// <summary>The line telling the caller to call again for the rest.</summary>
     public static string Next(int left, long sourceId, long targetId) =>
         $"{left} element(s) left to copy: call copy_view_detailing with source_view_id {sourceId} and target_view_id {targetId} " +
