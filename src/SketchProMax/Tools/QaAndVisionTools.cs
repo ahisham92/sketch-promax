@@ -98,7 +98,10 @@ public sealed class CaptureViewImageTool : IRevitTool
         "source 'screen' forces a grab of exactly what Revit shows in the open, active view window (selection highlights included). " +
         "Note: Revit draws a CUT pattern override only where the cut plane passes through an element; parts seen beyond " +
         "it (e.g. the lower part of a sloped slab in a section) use the projection/surface pattern, normally the " +
-        "material's. The result lists filters/categories that override only the cut pattern.";
+        "material's. The result lists filters/categories that override only the cut pattern. " +
+        "Each export holds Revit (5-110 s on a big model), so look once per finished view or sheet, not after each small change " +
+        "(check a small change with element_readback or a read), and pass region or element_ids for only the part you work on. " +
+        "The same export of an unchanged model is answered from the last one.";
     public string PropertiesJson => """
     {
       "view_id": {"type": "integer", "description": "View or sheet id. Defaults to the active view."},
