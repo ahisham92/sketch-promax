@@ -38,9 +38,10 @@ internal static class ModelOpener
             var options = new OpenOptions();
             if (info.IsWorkshared) options.DetachFromCentralOption = DetachFromCentralOption.DetachAndPreserveWorksets;
             app.DialogBoxShowing += OnDialog;
+            Opening++;
             UIDocument? ui;
             try { ui = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(path), options, false); }
-            finally { app.DialogBoxShowing -= OnDialog; }
+            finally { Opening--; app.DialogBoxShowing -= OnDialog; }
             if (ui?.Document is not { } doc) return ($"Revit didn't open '{Path.GetFileName(path)}'.", "", "");
             return (null, doc.Title, Opened(doc.Title, App.RevitYear, info.IsWorkshared, Older(info.Format, year)) +
                                      (stranded is not null ? $" '{stranded}' is still open behind it, but it was never saved, so the tools can't switch back to it: when it is needed again, ask the user to click its tab in Revit." : ""));
@@ -64,6 +65,9 @@ internal static class ModelOpener
     /// <summary>The year a file was saved in when it is older than this Revit (it is upgraded on opening); else null.</summary>
     internal static string? Older(string? format, int revitYear) =>
         revitYear > 0 && int.TryParse(format, out var year) && year < revitYear ? format : null;
+
+    /// <summary>While above zero a model is being opened: its other dialogs are left to the user (UnattendedDialogs).</summary>
+    internal static int Opening;
 
     /// <summary>
     /// The dialogs Revit shows while it opens a model, answered so the opening doesn't wait for a click with nobody

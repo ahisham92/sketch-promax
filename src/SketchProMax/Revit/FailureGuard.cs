@@ -83,10 +83,14 @@ public static class FailureGuard
     {
         Errors.Clear();
         Warnings.Clear();
+        UnattendedDialogs.Forget();
         _active = true;
         ToolResult result;
         try { result = tool(); }
         finally { _active = false; }
+        // Revit's pop-ups that Sketch ProMax answered meanwhile (UnattendedDialogs): the worker hears what was asked.
+        var popups = UnattendedDialogs.TakeAnswered();
+        if (popups.Count > 0) result = result with { Text = result.Text + "\n" + string.Join("\n", popups) };
 
         if (Errors.Count > 0) Chat.Autopilot.Log(Chat.AutopilotEntry.Popup, "Revit refused a step, which was undone: " + string.Join("; ", Errors));
         if (Warnings.Count > 0) Chat.Autopilot.Log(Chat.AutopilotEntry.Popup, "Revit warnings dismissed: " + string.Join("; ", Warnings));

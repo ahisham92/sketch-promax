@@ -45,6 +45,7 @@
     <Compile Include="../../src/SketchProMax/Chat/ChatFocus.cs" Link="ChatFocus.cs" />
     <Compile Include="../../src/SketchProMax/Chat/Autopilot.cs" Link="Autopilot.cs" />
     <Compile Include="../../src/SketchProMax/Chat/Away.cs" Link="Away.cs" />
+    <Compile Include="../../src/SketchProMax/Chat/PopupAnswer.cs" Link="PopupAnswer.cs" />
     <Compile Include="../../src/SketchProMax/Chat/AwaySummary.cs" Link="AwaySummary.cs" />
     <Compile Include="../../src/SketchProMax/Chat/JobPause.cs" Link="JobPause.cs" />
     <Compile Include="../../src/SketchProMax/Chat/ChatQuestions.cs" Link="ChatQuestions.cs" />
