@@ -302,6 +302,7 @@ public sealed class ToolRegistry
         registry.Add(new ListLearnedToolsTool());
         registry.Add(new WorkedCodeTool());
         registry.Add(new SubmissionFormatTool());
+        registry.Add(new PrepareSubmissionTool());
         registry.Add(new RunLearnedToolTool());
         registry.Add(new DeleteLearnedToolTool());
         registry.Add(new RunSelfTestTool(registry));

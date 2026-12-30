@@ -34,6 +34,7 @@ internal static class StepNames
         ["read_document_text"] = "Read a document",
         ["berth_status"] = "Submissions status",
         ["submission_format"] = "Submission format",
+        ["prepare_submission"] = "Submission progress",
         ["berth_costing"] = "Berth costing",
         ["help"] = "Read the guide",
         ["features"] = "List what it can do",
