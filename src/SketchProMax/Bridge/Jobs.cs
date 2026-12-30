@@ -32,6 +32,12 @@ public sealed class Job
     /// </summary>
     internal volatile StepLimit? Limit;
 
+    /// <summary>The chat job that sent the call (its key), null for the main chat or the desktop app (bug 172).</summary>
+    internal string? Owner;
+
+    /// <summary>Its finished result was given to its caller (in the call's own answer or by wait_for_job).</summary>
+    internal volatile bool Delivered;
+
     /// <summary>The call's identity (tool and arguments, HandoffKeys.Call): a retry of a call held for the user attaches to it.</summary>
     internal string Key = "";
 
@@ -244,7 +250,7 @@ public static class Jobs
         {
             var job = new Job { Id = ++_next, Tool = tool };
             Recent.Add(job);
-            if (Recent.Count > 20) Recent.RemoveAt(0);
+            if (Recent.Count > 60) Recent.RemoveAt(0);
             return job;
         }
     }
@@ -252,6 +258,20 @@ public static class Jobs
     public static Job? Find(int? id)
     {
         lock (Gate) return id is { } n ? Recent.FirstOrDefault(j => j.Id == n) : Recent.LastOrDefault();
+    }
+
+    /// <summary>
+    /// The job wait_for_job means when it names none (bug 172): the caller's own latest call whose result it hasn't had
+    /// yet, else its own latest call. Before, it was the latest call of anyone's: with parallel chat jobs a job got another
+    /// job's result, or its own result again, poll after poll (11 of 58 polls in two of the 30 Dec jobs).
+    /// </summary>
+    public static Job? FindFor(string? owner)
+    {
+        lock (Gate)
+        {
+            var mine = Recent.Where(j => j.Owner == owner).ToList();
+            return mine.LastOrDefault(j => !j.Delivered) ?? mine.LastOrDefault();
+        }
     }
 
     internal static string Describe(Job job)
@@ -311,25 +331,37 @@ public sealed class WaitForJobTool : IRevitTool
     public string[] Required => [];
     public bool ModifiesModel => false;
 
-    public ToolResult Execute(UIApplication app, ToolArgs args) => Answer(args, waited: true);
+    public ToolResult Execute(UIApplication app, ToolArgs args) => Answer(args, Pick(args, null));
 
-    internal static ToolResult Answer(ToolArgs args, bool waited)
+    private static Job? Pick(ToolArgs args, string? owner) => args.OptLong("job_id") is { } id ? Jobs.Find((int)id) : Jobs.FindFor(owner);
+
+    internal static ToolResult Answer(ToolArgs args, Job? job)
     {
-        var job = Jobs.Find(args.OptLong("job_id") is { } id ? (int)id : null);
-        if (job is null) return ToolResult.Ok(new { status = "no jobs", note = "No tool call has run in this Revit session yet (or that job number is too old)." });
-        return Jobs.Status(job);
+        if (job is null) return ToolResult.Ok(new { status = "no jobs", note = "No tool call of yours has run in this Revit session yet (or that job number is too old)." });
+        // Asked for no job in particular, and its own last call's result was given already: say so, not the result again.
+        if (args.OptLong("job_id") is null && job.Delivered && job.Task is { IsCompleted: true })
+            return ToolResult.Ok(new
+            {
+                status = "nothing of yours is running",
+                note = $"Your last call, job {job.Id} ({job.Tool}), finished {Duration(DateTime.UtcNow - (job.Finished ?? DateTime.UtcNow))} ago and its result was already given to you. Go on with your next step.",
+            });
+        var status = Jobs.Status(job);
+        if (job.Task is { IsCompleted: true }) job.Delivered = true;
+        return status;
     }
 
-    internal static async Task<ToolResult> AnswerAsync(ToolArgs args, CancellationToken ct)
+    private static string Duration(TimeSpan t) => Jobs.Duration(t);
+
+    internal static async Task<ToolResult> AnswerAsync(ToolArgs args, CancellationToken ct, string? owner = null)
     {
-        var job = Jobs.Find(args.OptLong("job_id") is { } id ? (int)id : null);
+        var job = Pick(args, owner);
         if (job?.Task is { IsCompleted: false } task)
         {
             var wait = Math.Max(0, Math.Min(50, (int)(args.OptLong("wait_seconds") ?? 40)));
             try { await System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(wait), ct)).ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
-        return Answer(args, waited: true);
+        return Answer(args, job);
     }
 }
 

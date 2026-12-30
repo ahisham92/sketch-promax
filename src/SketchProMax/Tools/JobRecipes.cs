@@ -209,21 +209,94 @@ internal static class JobRecipes
     }
 
     /// <summary>What a new job's task ends with: the earlier job and its steps, each fetched by id.</summary>
-    public static string Hint(Recipe r, List<Step> steps)
+    public static string Hint(Recipe r, List<Step> steps, string? title = null, string? task = null)
     {
         if (steps.Count == 0) return "";
+        // Work done for other berths (bug 172): each code step is a ready call with the berths already swapped.
+        var was = BerthsOf(r.Title) ?? BerthsOf(FirstSentence(r.Task));
+        var now = title is null && task is null ? null : BerthsOf(title ?? "") ?? BerthsOf(FirstSentence(task ?? ""));
+        var swap = was is not null && now is not null && !was.SetEquals(now);
+        var ready = 0;
         var sb = new StringBuilder();
         sb.Append(r.Shared ? "\n\nThis kind of job was done before (the shared library)" : "\n\nThis kind of job was done before on this PC").Append(r.Passed ? " and passed its check" : "")
           .Append($": \"{OneLine(r.Title, 120)}\" ({r.Ended:yyyy-MM-dd}). Its calls that worked, in order:\n");
         for (var i = 0; i < steps.Count && i < ShownSteps; i++)
+        {
             sb.Append($"{i + 1}. {steps[i].Tool}{(steps[i].What.Length > 0 ? ": " + OneLine(steps[i].What, 120) : "")} [id {r.Key}#{i + 1}]\n");
+            if (swap && steps[i].Tool is ("run_revit_code" or "run_revit_query_code") && CodeOfInput(steps[i].Input) is { Length: > 0 } code
+                && SwapBerths(code, was!, now!) is { Count: > 0 } pairs)
+            {
+                ready++;
+                sb.Append($"   ready for berths {string.Join(",", now!)}: {steps[i].Tool} from=\"{r.Key}#{i + 1}\" replace=")
+                  .Append(JsonSerializer.Serialize(pairs.Select(p => new { old = p.Old, @new = p.New }), PlainJson)).Append('\n');
+            }
+        }
         if (steps.Count > ShownSteps) sb.Append($"… and {steps.Count - ShownSteps} more (ids {r.Key}#{ShownSteps + 1} to #{steps.Count}).\n");
+        if (ready > 0)
+            sb.Append($"The {ready} \"ready\" line{(ready == 1 ? " is" : "s are")} the earlier berths' code with berths {string.Join(",", was!)} swapped for " +
+                      $"{string.Join(",", now!)}: send it as it is (add a replace for anything else that differs, such as ids or levels).\n");
         sb.Append("Replay it rather than working it out again. A code step runs from its id without typing it again: run_revit_code (or " +
                   "run_revit_query_code) with from=\"" + r.Key + "#N\" and replace=[{\"old\":…,\"new\":…}] for only what differs (berth " +
                   "numbers, ids, levels, names, sizes); worked_code action=get with a step's id shows its exact input first when you need " +
                   "to see what to replace, and gives another tool's arguments. Read the model first where the earlier result may already " +
                   "be there, and skip steps that only looked around.");
         return sb.ToString();
+    }
+
+    // Quotes as \" (not \u0022), so a ready call reads as it is sent.
+    private static readonly JsonSerializerOptions PlainJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static readonly System.Text.RegularExpressions.Regex BerthText = new(
+        @"\b(?:B|Berths?\s*)(\d{1,2})((?:\s*(?:-|\u2013|to|&|and|,|/)\s*B?\d{1,2})*)(?!\d)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex BerthSet = new(
+        @"\{\s*""\d{1,2}""(?:\s*,\s*""\d{1,2}"")*\s*\}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The berths a job's title names first ("B4-6", "Berths 7 to 11", "B9&amp;10", "Berth 2"), in order, or null.</summary>
+    internal static SortedSet<int>? BerthsOf(string text)
+    {
+        var m = BerthText.Match(text ?? "");
+        if (!m.Success) return null;
+        var set = new SortedSet<int> { int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) };
+        var last = set.Max;
+        foreach (System.Text.RegularExpressions.Match part in System.Text.RegularExpressions.Regex.Matches(m.Groups[2].Value, @"(-|\u2013|to|&|and|,|/)\s*B?(\d{1,2})", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            var n = int.Parse(part.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            if (part.Groups[1].Value is "-" or "\u2013" || part.Groups[1].Value.Equals("to", StringComparison.OrdinalIgnoreCase))
+            { if (n > last && n - last <= 20) for (var b = last + 1; b <= n; b++) set.Add(b); }
+            else set.Add(n);
+            last = n;
+        }
+        return set.Count is > 0 and <= 20 ? set : null;
+    }
+
+    /// <summary>
+    /// The replacements that turn the code's sets of the earlier berths (a literal like {"7","8","9","10","11"}, as the
+    /// code reads the Berth Number parameter) into the new ones: one pair per distinct literal, none when there is none.
+    /// </summary>
+    internal static List<(string Old, string New)> SwapBerths(string code, SortedSet<int> was, SortedSet<int> now)
+    {
+        var pairs = new List<(string, string)>();
+        var fresh = "{" + string.Join(",", now.Select(n => "\"" + n.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"")) + "}";
+        foreach (System.Text.RegularExpressions.Match m in BerthSet.Matches(code ?? ""))
+        {
+            var nums = System.Text.RegularExpressions.Regex.Matches(m.Value, @"\d{1,2}").Cast<System.Text.RegularExpressions.Match>()
+                .Select(x => int.Parse(x.Value, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            if (!new SortedSet<int>(nums).SetEquals(was) || pairs.Any(p => p.Item1 == m.Value)) continue;
+            pairs.Add((m.Value, fresh));
+        }
+        return pairs;
+    }
+
+    private static string CodeOfInput(string input)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(input);
+            return doc.RootElement.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() ?? "" : "";
+        }
+        catch (JsonException) { return ""; }
     }
 
     /// <summary>A step's whole input by its id ("key#N"), or null.</summary>
@@ -281,7 +354,7 @@ internal static class JobRecipes
                 if (score < Alike) break;
                 var steps = r.Shared ? ReadSteps(SharedFolder, r.Key) ?? [] : StepsOf(r, index);
                 if (steps.Count == 0) continue;
-                sb.Append(Hint(r, steps));
+                sb.Append(Hint(r, steps, title, task));
                 replayed = r;
                 break;
             }

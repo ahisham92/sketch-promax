@@ -412,7 +412,7 @@ public sealed class BridgeServer
             return ToolResult.Error("Sketch ProMax isn't licensed on this PC, so its tools are off. Tell the user to click License on the " +
                                     "Sketch ProMax tab and send the PC code shown there to whoever gave them Sketch ProMax, for a key.");
         // Job questions are answered here, without Revit's thread, so they work while Revit is busy.
-        if (name == "wait_for_job") return await WaitForJobTool.AnswerAsync(new ToolArgs(args), ct).ConfigureAwait(false);
+        if (name == "wait_for_job") return await WaitForJobTool.AnswerAsync(new ToolArgs(args), ct, fromChat ? jobKey : null).ConfigureAwait(false);
         if (name == "cancel_job") return CancelJobTool.Cancel(new ToolArgs(args));
         // The chat's parallel jobs: only the main chat of the pane manages them (not a job, not the desktop app).
         // A chat working in the background (its chat key) manages its own jobs as the shown chat does.
@@ -484,6 +484,7 @@ public sealed class BridgeServer
                 : $"{tool.Name} waited more than {(int)TurnWait.TotalMinutes} minutes for its turn in Revit, so nothing was run. Call it again to wait again.");
         }
         job.Key = key;
+        job.Owner = fromChat ? jobKey : null;
         // From here until job.Task is set, an exception would leave a job that holds Revit "busy" for ever (bug 87: the
         // dispatcher refuses work while Sketch ProMax switches to an update): it ends the job with the reason instead.
         CancellationTokenSource queued;
@@ -628,7 +629,11 @@ public sealed class BridgeServer
         }
 
         await Task.WhenAny(job.Task, Task.Delay(InlineWaitMs, ct)).ConfigureAwait(false);
-        if (job.Task.IsCompleted) return Noted(job.Task.Status == TaskStatus.RanToCompletion ? job.Task.Result : Jobs.Status(job));
+        if (job.Task.IsCompleted)
+        {
+            job.Delivered = true;
+            return Noted(job.Task.Status == TaskStatus.RanToCompletion ? job.Task.Result : Jobs.Status(job));
+        }
         return Noted(StillRunning(job));
     }
 
