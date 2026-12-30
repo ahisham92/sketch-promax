@@ -23,6 +23,8 @@ internal sealed class ChatItem
     /// <summary>User: the full paths of the attached files, for thumbnails.</summary>
     public List<string> Files { get; set; } = [];
     /// <summary>Briefs: the PromptBrief as JSON, with the one-tap answers.</summary>
+    /// <summary>A brief card the user held (Hold): it waits for their choice, also after an update or in another window (bug 188).</summary>
+    public bool Held { get; set; }
     public string Brief { get; set; } = "";
     /// <summary>Jobs: the live job card (JobCardModel) as JSON: its steps, how each ended, and the summary.</summary>
     public string Job { get; set; } = "";

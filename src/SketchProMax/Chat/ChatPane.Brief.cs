@@ -34,6 +34,8 @@ internal sealed partial class ChatPane
         if (FocusHint(text, attachments).Length > 0) return false;
         // An answer to the chat's own open questions runs as typed: the work waits on no new card (bug 163).
         if (PromptBriefs.AnswersOpenQuestions(text, _conv.Questions, DateTime.UtcNow)) return false;
+        // A message while the chat's jobs or Autopilot are at work adds to that work: it runs as typed, never behind a card (bug 188).
+        if (PromptBriefs.WorkUnderWay(_conv.Jobs, Run is { Active: true })) return false;
         var turn = _turn = new Turn { Planning = true, Cancel = new CancellationTokenSource() };
         _lastActivity = DateTime.UtcNow;
         ShowStatus("Reading the model to write a brief. Nothing changes yet…");
@@ -101,6 +103,54 @@ internal sealed partial class ChatPane
         }
     }
 
+    // ---- Running by itself (bug 188) ----------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every few seconds, off Revit's thread: the pane looks for brief cards whose time has come, in every chat it has open.
+    /// The card's own countdown only lives while the card is drawn; on 30 Dec work sat on a card waiting for Run after
+    /// updates, in a chat not shown, and in a window that had taken over the chat.
+    /// </summary>
+    private System.Threading.Timer? _briefSweep;
+
+    private void StartBriefSweep()
+    {
+        if (_sample || _briefSweep is not null) return;
+        _briefSweep = new System.Threading.Timer(_ =>
+        {
+            try { Dispatcher.BeginInvoke(new Action(BriefSweep)); }
+            catch (Exception) { /* the pane is gone */ }
+        }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+    }
+
+    private void StopBriefSweep()
+    {
+        _briefSweep?.Dispose();
+        _briefSweep = null;
+    }
+
+    /// <summary>Runs each brief card that is due, held by nobody, in a chat this window holds and that is free to start a turn.</summary>
+    private void BriefSweep()
+    {
+        if (_sample || _stopped || _handedOver || _setup != Setup.Ready) return;
+        try
+        {
+            foreach (var s in Sessions.ToList())
+                In(s, () =>
+                {
+                    if (_turn is not null) return;
+                    var now = DateTime.UtcNow;
+                    var due = _conv.Items.LastOrDefault(i => i.Kind == "brief" && i.State == "pending" && !i.Held);
+                    if (due is null || PromptBriefs.FromStored(due.Brief) is not { } brief) return;
+                    if (PromptBriefs.AutoRunAt(due.Time, brief, now) is not { } at || now < at) return;
+                    // Only the window that holds the chat runs it (bug 166), and not while jobs are paused by the user.
+                    if (JobPause.On || !HoldsChat()) return;
+                    Tools.ActivityLog.Note("brief_ran_itself", $"{_conv.Title}: brief card from {due.Time.ToLocalTime():HH:mm:ss} ran by itself");
+                    Choose(due, brief, BriefChoice.RunBrief, null, _briefCards.TryGetValue(due, out var render) ? render : () => { });
+                });
+        }
+        catch (Exception) { /* tried again in a few seconds */ }
+    }
+
     // ---- The card -------------------------------------------------------------------------------------------------
 
     /// <summary>The brief card: what was understood, one-tap questions, then Run this (primary), Edit and Run as I typed.</summary>
@@ -113,7 +163,7 @@ internal sealed partial class ChatPane
         // A brief runs by itself after a short wait unless the user holds it (bug 162): on 30 Dec plan cards waited 40 and
         // 90 minutes for a press while the user was away or Revit wasn't responding, and nothing moved.
         var runsAt = PromptBriefs.AutoRunAt(item.Time, brief, DateTime.UtcNow);
-        var held = false;
+        var held = item.Held;
         System.Windows.Threading.DispatcherTimer? countdown = null;
         TextBlock? countdownText = null;
 
@@ -273,7 +323,7 @@ internal sealed partial class ChatPane
             {
                 row.Children.Add(Pill("Run this", true, "Runs the brief above, with your answers. Running it approves the task: its steps don't ask again in Revit, except risky ones.", () => Choose(item, brief, BriefChoice.RunBrief, null, Render)));
                 row.Children.Add(Pill("Edit", false, "Opens the brief as text to change before running it.", () => { editing = true; Render(); }));
-                if (autoRun) row.Children.Add(Pill("Hold", false, "Stops the countdown: the brief waits until you choose.", () => { held = true; Render(); }));
+                if (autoRun) row.Children.Add(Pill("Hold", false, "Stops the countdown: the brief waits until you choose.", () => { held = item.Held = true; Save(); Render(); }));
                 row.Children.Add(Pill("Run as I typed", false, "Runs your message exactly as you typed it, without the brief.", () => Choose(item, brief, BriefChoice.RunAsTyped, null, Render)));
             }
             else if (failed)

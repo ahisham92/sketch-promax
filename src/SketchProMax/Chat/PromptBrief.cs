@@ -134,8 +134,11 @@ internal static class PromptBriefs
     /// <summary>How long a brief card waits before it runs by itself (bug 162): one with questions waits longer, then runs with the suggested answers.</summary>
     public static readonly TimeSpan AutoRunPlain = TimeSpan.FromSeconds(60), AutoRunAsked = TimeSpan.FromSeconds(120);
 
-    /// <summary>A card older than this when shown (an old chat reopened) never runs by itself.</summary>
-    public static readonly TimeSpan AutoRunStale = TimeSpan.FromMinutes(10);
+    /// <summary>
+    /// A card this long past its time (an old chat reopened another day) never runs by itself. Was 10 minutes: on 30 Dec
+    /// a card drawn again after an update, or while Revit had been busy, was past that and waited for Run (bug 188).
+    /// </summary>
+    public static readonly TimeSpan AutoRunStale = TimeSpan.FromHours(12);
 
     /// <summary>When a brief card made at <paramref name="made"/> runs by itself, or null when it doesn't (no brief, a stale card).</summary>
     public static DateTime? AutoRunAt(DateTime made, PromptBrief brief, DateTime now)
@@ -152,6 +155,12 @@ internal static class PromptBriefs
         return left == 0 ? "Running it now…" :
             $"Runs by itself in {left} s{(brief.Questions.Count > 0 ? " with the picked answers" : "")}. Hold or Edit to keep it waiting.";
     }
+
+    /// <summary>
+    /// True when the chat already has work under way: a job running, waiting or queued, or an Autopilot run. A message
+    /// then adds to or steers that work, so it goes to the chat as typed with no plan card to press (bug 188).
+    /// </summary>
+    public static bool WorkUnderWay(IEnumerable<ChatJob>? jobs, bool autopilot) => autopilot || (jobs?.Any(j => j.Open) ?? false);
 
     /// <summary>
     /// True when the message answers the chat's own open questions (bug 163): it goes to the chat as typed, with no plan card
