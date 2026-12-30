@@ -55,6 +55,13 @@ internal static class RevitBlock
         };
     }
 
+    /// <summary>
+    /// A chat call Revit didn't take waits for Revit by itself, with no card to click (bug 198, 30 Dec 2026: a model's chat
+    /// stood 18 minutes on "Revit is busy with a long task, click Continue" with nobody at the PC): always when Revit is
+    /// only busy (it ends by itself), and for anything while nobody is there or away mode is on.
+    /// </summary>
+    public static bool WaitQuietly(Kind kind, bool nobodyThere) => kind == Kind.NotResponding || nobodyThere;
+
     /// <summary>How long Revit may take no work, with nobody at it, before Esc ends the command left open.</summary>
     public static readonly TimeSpan EndCommandAfter = TimeSpan.FromMinutes(2);
 

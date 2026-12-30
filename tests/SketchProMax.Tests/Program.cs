@@ -189,6 +189,7 @@ JobViewsTests.Run((name, ok, detail) => Check(name, ok, detail));
 BerthInventoryTests.Run((name, ok, detail) => Check(name, ok, detail));
 ReaderCopyTests.Run((name, ok, detail) => Check(name, ok, detail));
 SheetDrawTests.Run((name, ok, detail) => Check(name, ok, detail));
+BusyWaitTests.Run((name, ok, detail) => Check(name, ok, detail));
 CrewTests.Run((name, ok, detail) => Check(name, ok, detail));
 AutopilotTests.Run((name, ok, detail) => Check(name, ok, detail));
 SignInTests.Run((name, ok, detail) => Check(name, ok, detail));

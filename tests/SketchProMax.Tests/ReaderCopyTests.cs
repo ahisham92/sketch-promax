@@ -22,3 +22,16 @@ internal static class ReaderCopyTests
         check("reader: one sync file per central, whatever the case", ReaderCopyMath.Key(@"\\srv\A\M.rvt") == ReaderCopyMath.Key(@"\\SRV\a\m.rvt "), "");
     }
 }
+
+/// <summary>Bug 198: a chat call Revit didn't take waits by itself when Revit is only busy or nobody is there.</summary>
+internal static class BusyWaitTests
+{
+    public static void Run(Action<string, bool, string> check)
+    {
+        check("busy: a busy Revit is waited for, never a card to click", SketchProMax.Revit.RevitBlock.WaitQuietly(SketchProMax.Revit.RevitBlock.Kind.NotResponding, false), "");
+        check("busy: anything is waited for while nobody is there",
+            SketchProMax.Revit.RevitBlock.WaitQuietly(SketchProMax.Revit.RevitBlock.Kind.Dialog, true) && SketchProMax.Revit.RevitBlock.WaitQuietly(SketchProMax.Revit.RevitBlock.Kind.Unknown, true), "");
+        check("busy: with the user there, a dialog or an edit mode still asks them",
+            !SketchProMax.Revit.RevitBlock.WaitQuietly(SketchProMax.Revit.RevitBlock.Kind.Dialog, false) && !SketchProMax.Revit.RevitBlock.WaitQuietly(SketchProMax.Revit.RevitBlock.Kind.EditMode, false), "");
+    }
+}
