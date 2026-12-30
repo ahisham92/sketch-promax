@@ -137,7 +137,7 @@ internal sealed class ParallelJobCard : ContentControl
             JobBoard.Waiting => "Its change waits for Revit to finish another job's change." + (job.Now.Length > 0 ? " Next: " + job.Now : ""),
             JobBoard.Running => job.Now.Length > 0 ? "Now: " + job.Now : "Working…",
             JobBoard.Stopped when JobBoard.TakenOver(job) => TakenOverLine,
-            JobBoard.Stopped => "Stopped. Open the job and send it a message to carry on.",
+            JobBoard.Stopped => JobBoard.StoppedLine(job),
             _ => Cut(job.Summary.Trim(), 600),
         };
         Set(_runsOn, job.Model.Length > 0 ? RunsOn(job) + (job.Kind.Length > 0 ? " · " + ChatAuto.KindLabel(job.Kind).ToLowerInvariant() : "") : "");

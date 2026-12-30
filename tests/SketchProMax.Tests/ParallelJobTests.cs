@@ -118,7 +118,8 @@ internal static class ParallelJobTests
         var json = JsonSerializer.Serialize(conv);
         var back = JsonSerializer.Deserialize<Conversation>(json)!;
         new JobBoard(back.Jobs).AfterReload(now);
-        check("jobs: saved with the chat and read back; running and waiting ones stopped", back.Jobs.Count == 3 && back.Jobs[0].State == JobBoard.Stopped
+        check("jobs: saved with the chat and read back; running ones set aside (cut off, they carry on by themselves)", back.Jobs.Count == 3 && back.Jobs[0].State == JobBoard.Stopped
+            && back.Jobs[0].Paused && back.Jobs[0].PausedBy == JobPause.ForCutOff
             && back.Jobs[0].Items.Count == sheets.Items.Count + 1 && back.Jobs[0].Items[0].State == JobBoard.FromCoordinator && back.Jobs[2].State == JobBoard.Failed && back.Jobs[0].Key == sheets.Key, json.Length.ToString());
         var old = JsonSerializer.Deserialize<Conversation>("""{"Key":"m","Items":[]}""")!;
         check("jobs: a chat saved before jobs has none", old.Jobs is { Count: 0 }, "");

@@ -104,6 +104,11 @@ internal sealed class ChatJob
     public string PausedBy { get; set; } = "";
     /// <summary>When it was paused (UTC). Saved.</summary>
     public DateTime PausedAt { get; set; }
+    /// <summary>
+    /// Why it stopped or was set aside, in a few words for its card ("you pressed Stop", "Revit closed while it worked", "the
+    /// main chat stopped it: …"); "" while it works or when it finished. Every stop says why (bug 169). Saved.
+    /// </summary>
+    public string StopWhy { get; set; } = "";
     /// <summary>A check of another job's finished work (JobReview): that job's number; 0 for ordinary work. Saved.</summary>
     public int ReviewOf { get; set; }
     /// <summary>
@@ -556,6 +561,7 @@ internal sealed class JobBoard
         job.OverBudget = false;
         job.Paused = false;
         job.PausedBy = "";
+        job.StopWhy = "";
         if (job.Review != JobReview.Pending)
         {
             if (job.Review.Length > 0 && !JobReview.Passed(job.Review)) job.LastIssues = job.Review;
@@ -583,7 +589,48 @@ internal sealed class JobBoard
     public const string HandedBackNote = "Handed back: it reads what you changed first, then carries on from there.";
     public const string PausedForUpdateNote = "Paused while Sketch ProMax updates. It carries on from here by itself once the update is in.";
 
-    private void SetPaused(ChatJob job, string why, DateTime now)
+    /// <summary>The note on a job its stop cut off (JobPause.ForCutOff): what happened, and that it carries on by itself.</summary>
+    public static string CutOffNote(string why) =>
+        $"Cut off: {(why.Length > 0 ? why : "its run ended")}. Nobody asked it to stop, so it carries on by itself from here as soon as this chat is open; nothing is lost.";
+
+    /// <summary>
+    /// What a stopped or set-aside job's card says: why it isn't working and what happens next, so no job stops with
+    /// nothing said (bug 169).
+    /// </summary>
+    public static string StoppedLine(ChatJob job)
+    {
+        var why = job.StopWhy.Trim();
+        if (job.OverBudget) return "Paused at its budget (Settings > Chat). Open the job and send it a message to let it carry on.";
+        if (job.Paused)
+            return job.PausedBy switch
+            {
+                JobPause.ForCutOff => CutOffNote(why),
+                JobPause.ForUpdate => PausedForUpdateNote,
+                JobPause.ForTakeover => TakenOverNote,
+                _ => "Paused (you pressed Pause all). It carries on from here when you press Continue.",
+            };
+        return why.Length > 0 ? $"Stopped: {why}. Open the job and send it a message to carry on." : "Stopped. Open the job and send it a message to carry on.";
+    }
+
+    /// <summary>The note on a stopped job: who stopped it and why, when known.</summary>
+    public static string StoppedNote(string why) => why.Length > 0 ? $"Stopped: {why}. Send it a message to carry on." : "Stopped. Send it a message to carry on.";
+
+    /// <summary>
+    /// Cut off by something nobody asked for (Revit or the chat closed while it worked, bug 169): set aside as paused, not
+    /// stopped, so it carries on by itself once its chat is open (LeftPausedByUpdate). False when it wasn't open.
+    /// </summary>
+    public bool CutOff(int number, DateTime now, string why)
+    {
+        lock (Gate)
+        {
+            var job = _jobs.FirstOrDefault(j => j.Number == number);
+            if (job is null || !job.Active) return false;
+            SetPaused(job, JobPause.ForCutOff, now, why);
+            return true;
+        }
+    }
+
+    private void SetPaused(ChatJob job, string why, DateTime now, string reason = "")
     {
         job.State = Stopped;
         job.Paused = true;
@@ -592,7 +639,19 @@ internal sealed class JobBoard
         job.Now = "";
         job.Ahead = 0;
         job.Activity = "";
-        AddItem(job, new ChatItem { Kind = "note", Text = why switch { JobPause.ForUpdate => PausedForUpdateNote, JobPause.ForTakeover => TakenOverNote, _ => PausedNote } }, now);
+        job.StopWhy = why switch
+        {
+            JobPause.ForUpdate => "Sketch ProMax updates",
+            JobPause.ForTakeover => "you took it over",
+            JobPause.ForUser => "you pressed Pause all",
+            JobPause.ForCutOff => reason.Trim().TrimEnd('.'),
+            _ => reason.Trim().TrimEnd('.'),
+        };
+        AddItem(job, new ChatItem
+        {
+            Kind = "note",
+            Text = why switch { JobPause.ForUpdate => PausedForUpdateNote, JobPause.ForTakeover => TakenOverNote, JobPause.ForCutOff => CutOffNote(job.StopWhy), _ => PausedNote },
+        }, now);
     }
 
     /// <summary>
@@ -662,18 +721,22 @@ internal sealed class JobBoard
     public static readonly TimeSpan UpdateResumeWithin = TimeSpan.FromHours(12);
 
     /// <summary>
-    /// Jobs paused for an update that this chat never sent on (it wasn't open when the update went in, or the pause
-    /// ended before the chat was up): they carry on now. Recent ones only (<see cref="UpdateResumeWithin"/>).
+    /// Jobs paused for an update, or cut off by something nobody asked for (JobPause.ForCutOff: Revit or the chat closed,
+    /// bug 169), that this chat never sent on (it wasn't open when the update went in, or the pause ended before the chat
+    /// was up): they carry on now. Recent ones only (<see cref="UpdateResumeWithin"/>).
     /// </summary>
     public List<ChatJob> LeftPausedByUpdate(DateTime now)
     {
         lock (Gate)
-            return _jobs.Where(j => j.Paused && j.State == Stopped && j.PausedBy == JobPause.ForUpdate && now - j.PausedAt < UpdateResumeWithin)
+            return _jobs.Where(j => j.Paused && j.State == Stopped && (j.PausedBy is JobPause.ForUpdate or JobPause.ForCutOff) && now - j.PausedAt < UpdateResumeWithin)
                 .OrderBy(j => j.Number).ToList();
     }
 
-    /// <summary>Stops a job: it won't start, or its run ends now (the pane ends its process). Its state before; null when not found.</summary>
-    public string? Stop(int number, DateTime now)
+    /// <summary>
+    /// Stops a job: it won't start, or its run ends now (the pane ends its process). Its state before; null when not found.
+    /// <paramref name="why"/>: who stopped it and why, in a few words, kept on the job and said on its card (bug 169).
+    /// </summary>
+    public string? Stop(int number, DateTime now, string why = "")
     {
         lock (Gate)
         {
@@ -692,7 +755,10 @@ internal sealed class JobBoard
                 job.Asides.Clear();
                 // What it wrote so far stays as its report, so whoever stops it (cancel_job) still has its findings.
                 if (job.Summary.Length == 0 && job.Items.LastOrDefault(i => i.Kind == "assistant") is { } said) job.Summary = said.Text.Trim();
-                AddItem(job, new ChatItem { Kind = "note", Text = "Stopped. Send it a message to carry on." }, now);
+                job.Paused = false;
+                job.PausedBy = "";
+                job.StopWhy = why.Trim().TrimEnd('.');
+                AddItem(job, new ChatItem { Kind = "note", Text = StoppedNote(job.StopWhy) }, now);
             }
             return was;
         }
@@ -1007,26 +1073,20 @@ internal sealed class JobBoard
     public static string ActivityOf(ChatJob job) =>
         !job.Active ? "" : job.State == Waiting ? WaitingToApply : job.Activity is Reading or Applying or Syncing or Blocked ? job.Activity : Thinking;
 
-    /// <summary>Jobs saved while running (Revit closed, the chat was left): stopped, so a message carries them on.</summary>
+    /// <summary>
+    /// Jobs saved while running (Revit closed, the chat was left, a version switch): nothing is lost. A job waiting to start
+    /// still waits, and one cut off at work is paused (for the update, or JobPause.ForCutOff), so it carries on by itself from
+    /// where it was once this chat is open in the window that holds it (bug 169: they were stopped, and "It stopped when the
+    /// chat closed. Send it a message to carry on." waited for the user, who never asked them to stop).
+    /// </summary>
     public void AfterReload(DateTime now, bool afterUpdate = false)
     {
         lock (Gate)
             foreach (var job in _jobs.Where(j => j.Active || j.State == Queued))
             {
-                // Opened again by a newer version (an in-session update): nothing is lost. A job waiting to start still
-                // waits, and one cut off at work is paused for the update, so it carries on from where it was.
-                if (afterUpdate)
-                {
-                    if (job.State == Queued) continue;
-                    SetPaused(job, JobPause.ForUpdate, now);
-                    continue;
-                }
-                job.State = Stopped;
-                job.Ended = now;
-                job.Now = "";
-                job.Ahead = 0;
-                job.Activity = "";
-                AddItem(job, new ChatItem { Kind = "note", Text = "It stopped when the chat closed. Send it a message to carry on." }, now);
+                if (job.State == Queued) continue;
+                if (afterUpdate) SetPaused(job, JobPause.ForUpdate, now);
+                else SetPaused(job, JobPause.ForCutOff, now, "the chat closed while it worked");
             }
     }
 

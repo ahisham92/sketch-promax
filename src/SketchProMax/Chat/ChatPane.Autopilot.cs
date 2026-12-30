@@ -978,7 +978,7 @@ internal sealed partial class ChatPane
     {
         if (Run is not { Active: true } run) return;
         run.State = AutopilotRun.Stopped; // first: the stopped reviewers must not send anything back
-        foreach (var job in _board?.Snapshot().Where(j => j.Active || j.State == JobBoard.Queued).ToList() ?? []) StopJob(job.Number);
+        foreach (var job in _board?.Snapshot().Where(j => j.Active || j.State == JobBoard.Queued).ToList() ?? []) StopJob(job.Number, "the Autopilot run ended: " + JobBoard.OneLine(why, 120));
         _reports.Clear();
         _stalls = 0;
         AbortTurn("");

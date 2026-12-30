@@ -237,7 +237,7 @@ internal sealed partial class ChatPane
             QuestionsChanged();
             return;
         }
-        EndRuns("The chat was left, so this job stopped. Open the chat again and send it a message to carry on.");
+        EndRuns("the chat was left while it worked");
         _boardJobs = _conv.Jobs;
         _conv.Questions ??= [];
         _board = new JobBoard(_conv.Jobs, _conv.Questions);
@@ -252,8 +252,8 @@ internal sealed partial class ChatPane
     private bool _afterUpdate;
 
     /// <summary>
-    /// This chat's jobs paused for an update that went in while the chat wasn't open (or the pause ended before it was):
-    /// they carry on now. Never while anything is paused (Continue, or the update's own carry-on, sends them), and never a
+    /// This chat's jobs paused for an update that went in while the chat wasn't open (or the pause ended before it was), or
+    /// cut off when Revit or the chat closed (bug 169): they carry on now. Never while anything is paused (Continue, or the update's own carry-on, sends them), and never a
     /// job the user paused.
     /// </summary>
     private void ResumeLeftPaused()
@@ -263,8 +263,10 @@ internal sealed partial class ChatPane
         var now = DateTime.UtcNow;
         var jobs = board.LeftPausedByUpdate(now);
         if (jobs.Count == 0) return;
-        foreach (var job in jobs) board.Message(job.Number, JobPause.CarryOn, now);
-        Tools.ActivityLog.Note("jobs_continued", $"update (chat opened): {jobs.Count} job(s)");
+        var cut = jobs.Count(j => j.PausedBy == JobPause.ForCutOff);
+        foreach (var job in jobs) board.Message(job.Number, job.PausedBy == JobPause.ForCutOff ? JobPause.CutOffCarryOn : JobPause.CarryOn, now);
+        Tools.ActivityLog.Note("jobs_continued", cut == 0 ? $"update (chat opened): {jobs.Count} job(s)" : $"cut off (chat opened): {jobs.Count} job(s), {cut} cut off");
+        if (cut > 0) Note(cut == 1 ? "A job was cut off when the chat closed; it carries on by itself from where it was." : $"{cut} jobs were cut off when the chat closed; they carry on by themselves from where they were.");
         JobsChanged();
     }
 
@@ -396,13 +398,17 @@ internal sealed partial class ChatPane
         p.Engine.Dispose();
     }
 
-    private void EndRuns(string note, bool now = false)
+    /// <summary>
+    /// The chat's runs end for something nobody asked for (Revit closes, the chat is left): each job still at work is cut off
+    /// (JobBoard.CutOff, its session and what it wrote are kept), so it carries on by itself from where it was when this chat
+    /// is open again (bug 169); <paramref name="why"/> is said on its card. Its process ends.
+    /// </summary>
+    private void EndRuns(string why, bool now = false)
     {
         foreach (var key in _parked.Keys.ToList()) DropParked(key);
         foreach (var run in _runs.Values.ToList())
         {
-            _board?.Stop(run.Job.Number, DateTime.UtcNow);
-            if (note.Length > 0) _board?.AddNote(run.Job, note, DateTime.UtcNow);
+            if (_board is { } board && !board.CutOff(run.Job.Number, DateTime.UtcNow, why)) board.Stop(run.Job.Number, DateTime.UtcNow, why);
             if (now) run.Engine.KillNow();
             else run.Engine.Kill();
         }
@@ -794,7 +800,11 @@ internal sealed partial class ChatPane
         // A job done is remembered so a job like it later replays its steps (bug 135); a check's verdict marks it passed.
         if (job.State == JobBoard.Done && job.GoalCheck == 0)
             SketchProMax.Tools.JobRecipes.Remember(job.Key, job.Title, job.Task, JobSessions.Get(JobsFolder(_conv), job.Key), job.PassedAt > DateTime.MinValue, now, _conv.Key);
-        if (job.State == JobBoard.Done) job.NetRetries = 0;
+        if (job.State == JobBoard.Done)
+        {
+            job.NetRetries = 0;
+            job.AutoRetries = 0;
+        }
         // The network blocked it (an office web filter, a dropped connection; bug 137): the sign-in is fine, so it waits
         // a little and carries on by itself, a few times, instead of stopping for a sign-in that never expired.
         if (job.State == JobBoard.Failed && SignInHealth.IsNetBlocked(job.Summary) && job.NetRetries < SignInHealth.NetRetries && _board is { } net)
@@ -821,12 +831,16 @@ internal sealed partial class ChatPane
             SaveSoon();
             return;
         }
-        // During a run nobody is there to press "try again": a job that ended with a problem is started again by itself
-        // (twice at most) before it counts as failed.
-        if (Run is { State: AutopilotRun.Running } && _board is { } retry && Autopilot.RetryMessage(job) is { } again)
+        // Nobody is there to press "try again" (an autopilot run, or the user away; 30 Dec 2026 the owner: jobs must not
+        // depend on me): a job that ended with a problem nobody chose (its process ended, no progress for 20 minutes, a
+        // tool kept failing) is started again by itself, twice at most, before it counts as failed (bug 169). Not the usage
+        // limit or a lost sign-in (those wait for the limit or the sign-in), nor a job the user or a stop ended.
+        var autopilot = Run is { State: AutopilotRun.Running };
+        if ((autopilot || Run is null) && _board is { } retry && Autopilot.RetryMessage(job, autopilot) is { } again)
         {
             job.AutoRetries++;
             Tools.ActivityLog.Note("job_retry", $"job {job.Number} try {job.AutoRetries}: {JobBoard.OneLine(job.Summary, 200)}");
+            retry.AddNote(job, $"It ended with a problem, so it carries on by itself (try {job.AutoRetries} of {Autopilot.MaxRetries}).", now);
             retry.Message(job.Number, again, now);
             JobsChanged();
             SaveSoon();
@@ -921,25 +935,60 @@ internal sealed partial class ChatPane
     private DateTime _watchedAt { get => _s.WatchedAt; set => _s.WatchedAt = value; }
 
     /// <summary>The longest new jobs wait for a newer version to go in before the work carries on without it.</summary>
-    internal static readonly TimeSpan UpdateHoldMax = TimeSpan.FromMinutes(20);
+    internal static TimeSpan UpdateHoldMax => JobPause.UpdateHoldMax;
 
     /// <summary>
-    /// A newer Sketch ProMax waits to go in, but a chat with jobs is never idle (19 Nov 2026: Revit 2024 ran 0.35.80 all
-    /// day while 0.35.81 to 0.35.86 waited; then 0.35.89 waited half an hour for long jobs to finish). The jobs pause for
-    /// it (JobPause.ForUpdate: each job's process ends once it has nothing in Revit, nothing is lost), Revit's next quiet
-    /// moment switches it in, and they carry on by themselves in the new version (PauseTick). Every 30 s while jobs work;
+    /// A newer Sketch ProMax waits to go in while jobs work. It never cuts a job off any more (bug 169, 30 Dec 2026: eight
+    /// versions went in that day, and every one paused all the jobs mid-work, so the owner saw jobs "stopping although
+    /// nothing is stopping them"): the jobs at work carry on, only jobs waiting to start wait for it (ChatSession.UpdateHold,
+    /// PumpJobs), and it goes in at the first moment no job is at work (ChatPane.IsBusy). After
+    /// <see cref="JobPause.UpdateHoldMax"/> the waiting jobs start without it, and it is tried again in an hour. Pause jobs and
+    /// update now (the update window) still pauses them at once, because the user asks for it. Every 30 s while jobs work;
     /// an Autopilot run has its own.
     /// </summary>
     private void UpdateTick(JobBoard board)
     {
         if (Run is not null || _sample || !Update.Updater.CanSwitchLive) return;
         var now = DateTime.UtcNow;
-        if (now < _updateRetryAt || JobPause.On || Update.Updater.Staged is not { } ready || _runs.Count == 0 && board.OpenCount == 0) return;
-        Note($"Sketch ProMax {ready} is ready with the latest fixes. The jobs pause for a moment, each once it has nothing running in Revit, " +
-             "so it goes in; they carry on by themselves right after. Nothing is lost.");
-        PauseAll(JobPause.ForUpdate);
+        string? staged;
+        try { staged = Update.Updater.Staged; }
+        catch (Exception) { staged = null; }
+        if (_s.UpdateHold.Length > 0)
+        {
+            var release = JobPause.UpdateHoldEnds(staged, _s.UpdateHeldSince, now);
+            if (release == JobPause.HoldGoes.Wait) return;
+            if (release == JobPause.HoldGoes.GaveUp)
+            {
+                Note($"Sketch ProMax {_s.UpdateHold} waited {UpdateHoldMax.TotalMinutes:0} minutes for the jobs to finish their work, so the jobs waiting to start begin now without it; it is tried again in an hour.");
+                _updateRetryAt = now.AddHours(1);
+            }
+            Tools.ActivityLog.Note("update_waits", $"{_s.UpdateHold}: {(release == JobPause.HoldGoes.GaveUp ? "gave up after " + UpdateHoldMax.TotalMinutes.ToString("0") + " min" : "no longer waiting")}");
+            _s.UpdateHold = "";
+            _s.UpdateHeldSince = default;
+            JobsChanged();
+            PumpJobs();
+            return;
+        }
+        if (now < _updateRetryAt || JobPause.On || staged is not { } ready || _runs.Count == 0 && board.OpenCount == 0) return;
+        _s.UpdateHold = ready;
+        _s.UpdateHeldSince = now;
+        Tools.ActivityLog.Note("update_waits", $"{ready}: waits for {_runs.Count} job(s) at work; nothing is paused");
+        Note($"Sketch ProMax {ready} is ready. It goes in once no job is at work: the jobs working now carry on, nothing is paused or cut off, " +
+             $"and jobs waiting to start begin right after it (or in {UpdateHoldMax.TotalMinutes:0} minutes at most).");
         Save();
     }
+
+    /// <summary>Every minute: a chat holding its waiting jobs for an update while none works (no 30 s job clock) checks it too.</summary>
+    private void UpdateHoldCheckAll()
+    {
+        if (_stopped || _sample) return;
+        foreach (var s in Sessions.ToList())
+            In(s, () =>
+            {
+                if (_s.UpdateHold.Length > 0 && _board is { } board) UpdateTick(board);
+            });
+    }
+
 
     private static DateTime _heldSaid;
 
@@ -1016,7 +1065,7 @@ internal sealed partial class ChatPane
     {
         int.TryParse(item.Name, out var number);
         var card = new ParallelJobCard(number);
-        card.StopPressed += StopJob;
+        card.StopPressed += n => StopJob(n, ByStop);
         card.TakeOverPressed += TakeOverJob;
         card.HandBackPressed += HandBackJob;
         card.Opened += OpenJobView;
@@ -1069,10 +1118,14 @@ internal sealed partial class ChatPane
         ShowSwitcher();
     }
 
-    /// <summary>Stop on a card or in the job's view.</summary>
-    private void StopJob(int number)
+    /// <summary>
+    /// Stop on a card or in the job's view (<paramref name="why"/>: "you pressed Stop"), or an autopilot run ending. Only the
+    /// user's own Stop ends a job's work for good; what stopped it is said on its card (bug 169).
+    /// </summary>
+    private void StopJob(int number, string why)
     {
-        if (_board?.Stop(number, DateTime.UtcNow) is null) return;
+        if (_board?.Stop(number, DateTime.UtcNow, why) is null) return;
+        Tools.ActivityLog.Note("job_stopped", $"job {number}: {why}");
         if (_board.Find(number) is { } mine) TakeoverEnded(mine);
         if (_runs.Values.FirstOrDefault(r => r.Job.Number == number) is { } run) EndRun(run, kill: true);
         if (_board.Find(number) is { } stopped)
@@ -1089,6 +1142,9 @@ internal sealed partial class ChatPane
         Status($"Job {number} stopped. A change it had already started in Revit finishes on its own.", spin: false);
         SaveSoon();
     }
+
+    /// <summary>What a job stopped with its Stop button says on its card.</summary>
+    internal const string ByStop = "you pressed Stop";
 
     // ---- The job view and the switcher ------------------------------------------------------------------------------
 
@@ -1123,7 +1179,7 @@ internal sealed partial class ChatPane
         _jobStop.SetResourceReference(StyleProperty, "SpmChatDanger");
         _jobStop.ToolTip = "Stops this job. A change it already started in Revit finishes on its own; send it a message later to carry on.";
         AutomationProperties.SetHelpText(_jobStop, (string)_jobStop.ToolTip);
-        _jobStop.Click += (_, _) => { if (_viewJob is { } n) StopJob(n); };
+        _jobStop.Click += (_, _) => { if (_viewJob is { } n) StopJob(n, ByStop); };
         DockPanel.SetDock(_jobStop, Dock.Right);
         bar.Children.Add(_jobStop);
         // Take over / Hand back (ChatPane.Takeover): the same as on the job's card.
@@ -1426,7 +1482,7 @@ internal sealed partial class ChatPane
             JobBoard.Waiting => state + ": its change waits for Revit to finish another job's change.",
             JobBoard.Queued => state + $" (up to {ChatJobs.Limit} jobs run at once).",
             JobBoard.Stopped when JobBoard.TakenOver(job) => state + ". " + ParallelJobCard.TakenOverLine + " Notes you type here go with it.",
-            JobBoard.Stopped => state + ". Send it a message to carry on.",
+            JobBoard.Stopped => state + ". " + JobBoard.StoppedLine(job),
             JobBoard.Done or JobBoard.Failed => state + ". Send it a message to carry on.",
             _ => state,
         };
