@@ -102,12 +102,12 @@ internal static class JobPause
 
     public static bool On
     {
-        get { lock (Gate) return _why.Length > 0; }
+        get { lock (Gate) return !string.IsNullOrEmpty(_why); }
     }
 
     public static string Why
     {
-        get { lock (Gate) return _why; }
+        get { lock (Gate) return _why ?? ""; }
     }
 
     public static DateTime Since
@@ -118,6 +118,8 @@ internal static class JobPause
     /// <summary>Pauses (an update never overrides the user's own pause).</summary>
     public static void Pause(string why, DateTime now)
     {
+        // A null reason (an outside caller's reflection passed none on 30 Dec 2026) left _why null, and every later read threw.
+        if (string.IsNullOrEmpty(why)) why = ForUser;
         lock (Gate)
         {
             if (_why == ForUser && why == ForUpdate) return;

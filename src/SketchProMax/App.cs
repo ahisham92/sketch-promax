@@ -215,6 +215,7 @@ public sealed class App : IExternalApplication
         try { StartupTimings.Time("change file", () => ChangeFile.Start(app)); } catch (Exception ex) { Revit.LifelineBugs.Note("start", "Lifeline didn't start: no change file is kept", null, ex); }
         // Lifeline's warnings (server lost, a lot unsaved, crash signs) and the local auto-save, when it is on. Hints only.
         try { Revit.GiveWay.Start(); } catch (Exception) { /* jobs then hold only for the chat */ }
+        try { Chat.CompanionWindow.StartWatch(); } catch (Exception) { /* the chat pane still works */ }
         try { Revit.LifelineWatch.Start(app); } catch (Exception ex) { Revit.LifelineBugs.Note("start", "Lifeline's warnings didn't start", null, ex); }
         CentralAccess.Watch(app);
         UnattendedDialogs.Watch(app);
@@ -391,6 +392,7 @@ public sealed class App : IExternalApplication
         try { HeavyCommands.Stop(); } catch (Exception) { }
         try { Revit.LifelineWatch.Stop(); } catch (Exception) { }
         try { Revit.GiveWay.Stop(); } catch (Exception) { }
+        try { Chat.CompanionWindow.StopWatch(); } catch (Exception) { }
         try { ChangeFile.Stop(); } catch (Exception) { }
         // An open Lifeline window can't reach Revit once this core stops: the next core opens it again (bug 171).
         try { UI.RecoverWindow.HandOver(); } catch (Exception) { }

@@ -183,6 +183,7 @@ AutoSyncTests.Run((name, ok, detail) => Check(name, ok, detail));
 GiveWayTests.Run((name, ok, detail) => Check(name, ok, detail));
 FrontTurnTests.Run((name, ok, detail) => Check(name, ok, detail));
 ShortStepsTests.Run((name, ok, detail) => Check(name, ok, detail));
+CompanionTests.Run((name, ok, detail) => Check(name, ok, detail));
 CrewTests.Run((name, ok, detail) => Check(name, ok, detail));
 AutopilotTests.Run((name, ok, detail) => Check(name, ok, detail));
 SignInTests.Run((name, ok, detail) => Check(name, ok, detail));

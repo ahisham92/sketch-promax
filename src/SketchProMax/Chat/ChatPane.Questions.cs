@@ -425,3 +425,71 @@ internal sealed partial class ChatPane
         SaveSoon();
     }
 }
+
+internal sealed partial class ChatPane
+{
+    // ---- The Sketch ProMax window (CompanionWindow, bug 187) -----------------------------------------------------------
+
+    /// <summary>
+    /// On Revit's thread when it is free (the poll): writes the snapshot the window shows, and takes what the user did in
+    /// the window (answers, messages) into this chat. Only the window whose chat works here takes them.
+    /// </summary>
+    private void CompanionTick()
+    {
+        if (_sample || _stopped || _instance != this) return;
+        try
+        {
+            var key = JobBoard.ChatKey(_conv.Id);
+            if (key.Length == 0) return;
+            var board = _board;
+            var questions = (board?.Questions.Open() ?? []).Where(q => !q.Unclear)
+                .Select(q => new CompanionMath.Question(q.Number, q.From, q.Text, q.Options.ToList(), q.Recommended)).ToList();
+            var jobs = (board?.Snapshot() ?? []).Where(j => j.State is JobBoard.Queued or JobBoard.Running or JobBoard.Waiting || j.Paused)
+                .Select(j => new CompanionMath.JobLine(j.Number, JobBoard.OneLine(j.Title, 60), JobBoard.StateLabel(j))).ToList();
+            var models = new List<string>();
+            if (_conv.Title.Length > 0) models.Add(_conv.Title);
+            if (Bridge.BridgeServer.ActiveTitle is { Length: > 0 } active && !models.Contains(active)) models.Add(active);
+            if (ChatJobs.WorkingElsewhere.Length > 0) return; // the window holding this chat writes it and takes the inbox
+            Companion.WriteSnapshot(new CompanionMath.Snapshot(key, _conv.Name.Length > 0 ? _conv.Name : _conv.Title, models, questions, jobs, DateTime.UtcNow, Companion.OwnPid));
+
+            var answered = false;
+            foreach (var e in Companion.Waiting(key))
+            {
+                if (e.Kind == "answer")
+                {
+                    if (board?.Questions.Find(e.Number) is { Open: true })
+                    {
+                        board.Questions.Answer(e.Number, e.Text, DateTime.UtcNow);
+                        Tools.ActivityLog.Note("question_answered", $"Q{e.Number} (from the Sketch ProMax window): {JobBoard.OneLine(e.Text, 200)}");
+                        answered = true;
+                    }
+                    else Note($"Your answer to Q{e.Number} from the Sketch ProMax window came after that question had closed: \"{JobBoard.OneLine(e.Text, 200)}\".");
+                    Companion.Taken(key, e.Id);
+                    continue;
+                }
+                // A message for the main chat: with the task's next step while it works, else a new turn.
+                if (_turn is not null)
+                {
+                    if (_turn.Planning || _control is null) continue; // taken once it can be
+                    QueueNote(e.Text);
+                    Companion.Taken(key, e.Id);
+                    continue;
+                }
+                if (_setup != Setup.Ready) continue;
+                Companion.Taken(key, e.Id);
+                Add(new ChatItem { Kind = "user", Text = e.Text + "\n\n(from the Sketch ProMax window)" });
+                Save();
+                _ = RunTurn(e.Text, [], "");
+                break; // one turn at a time; the rest waits for the next poll
+            }
+            if (answered)
+            {
+                _lastAnswer = DateTime.UtcNow;
+                Save();
+                QuestionsChanged();
+                DeliverAnswers(now: true);
+            }
+        }
+        catch (Exception) { /* tried again at the next poll */ }
+    }
+}

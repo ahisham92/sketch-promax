@@ -863,6 +863,7 @@ internal sealed partial class ChatPane : DockPanel, IHistoryHost
 
         _render.Tick += (_, _) => RenderDirty();
         _poll.Tick += (_, _) => Check(quiet: true);
+        _poll.Tick += (_, _) => CompanionTick(); // the Sketch ProMax window's snapshot and inbox (bug 187)
         _idle.Tick += (_, _) => IdleCheck();
         _idle.Tick += (_, _) => RenewLeases(); // this window still holds its chats (bug 166)
         _idle.Tick += (_, _) => ShowUsage(); // a limit's reset time passing
