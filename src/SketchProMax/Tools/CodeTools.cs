@@ -43,8 +43,10 @@ public abstract class RevitCodeToolBase : IRevitTool
         "Big models (tens of thousands of elements): never collect a whole class or category unfiltered (all CurveElements includes every " +
         "sketch line and can freeze Revit for minutes); filter by category AND view, level or BoundingBoxIntersectsFilter/" +
         "ElementIntersectsElementFilter, and use quick filters before slow ones. Revit is frozen for the user while the code runs, so " +
-        $"keep each call short: a call still running after {CapSeconds} s is stopped at its next loop step and everything it did is rolled " +
-        "back. Do big work in batches (for example 50 to 200 elements per call), one call after another, each one quick. log.AppendLine " +
+        $"keep each call short: a call still running after {CapSeconds} s is stopped at its next loop step; a change keeps what it finished " +
+        "up to there (log.AppendLine each item as it is done, so you know what is left) and a query is rolled back; the same code is not run " +
+        "again unchanged after that. Tags in a big parent plan: create each through the dependent (part) view whose crop shows the element " +
+        "(tags made in a whole-quay parent took 30-150 s each, through its part view about 6 s, same drawing). Do big work in batches (for example 50 to 200 elements per call), one call after another, each one quick. log.AppendLine " +
         "progress or partial results: wait_for_job shows the end of the log while it runs, and the log comes back even if the code stops " +
         "early. A call that runs past about 45 s returns 'still running as job N'; collect the result with wait_for_job.";
 
@@ -90,6 +92,7 @@ public abstract class RevitCodeToolBase : IRevitTool
     protected ToolResult Counted(UIApplication app, ToolResult result, ToolArgs args)
     {
         var (code, description) = (args.String("code"), args.String("description"));
+        if (TimedOutCode.IsStopped(result.Text)) return result;
         if (result.IsError)
             return WorkedCode.PointerFor(description, code) is { Length: > 0 } pointer ? result with { Text = result.Text + "\n\n" + pointer } : result;
         var model = "";
@@ -112,6 +115,7 @@ public abstract class RevitCodeToolBase : IRevitTool
         // The time cap, unless the caller set its own (the field test's per-step cap).
         if (capSeconds <= 0 || Bridge.Jobs.Running is not { Limit: null } capped)
             return RunScriptCore(app, code, description, modifiesModel, values, ownTransactions);
+        if (TimedOutCode.Refusal(code, DateTime.UtcNow) is { } refused) return ToolResult.Error(refused);
         var limit = new Bridge.StepLimit { Reason = CapText(capSeconds) };
         capped.Limit = limit;
         using var timer = new Timer(_ => limit.TryHit(), null, capSeconds * 1000, Timeout.Infinite);
@@ -123,7 +127,14 @@ public abstract class RevitCodeToolBase : IRevitTool
             if (Revit.GiveWay.StopStep(ran) && limit.TryHit(Revit.GiveWayMath.StopText((int)ran.TotalSeconds)))
                 ActivityLog.Note("gave_way_step", $"{Trim(description, 60)}: stopped after {(int)ran.TotalSeconds} s, the user started working in Revit");
         }, null, Revit.GiveWayMath.LookMs, Revit.GiveWayMath.LookMs);
-        try { return RunScriptCore(app, code, description, modifiesModel, values, ownTransactions); }
+        try
+        {
+            var result = RunScriptCore(app, code, description, modifiesModel, values, ownTransactions, limit);
+            // Stopped at the limit (not on request): the same code isn't run again unchanged (bug 184).
+            if (limit.Hit && !capped.CancelRequested && (result.IsError || TimedOutCode.IsStopped(result.Text)))
+                TimedOutCode.Note(code, (int)(DateTime.UtcNow - started).TotalSeconds, TimedOutCode.IsStopped(result.Text), DateTime.UtcNow);
+            return result;
+        }
         finally
         {
             limit.Finish();
@@ -132,8 +143,13 @@ public abstract class RevitCodeToolBase : IRevitTool
     }
 
     private static ToolResult RunScriptCore(UIApplication app, string code, string description, bool modifiesModel,
-        IDictionary<string, object?> values, bool ownTransactions)
+        IDictionary<string, object?> values, bool ownTransactions, Bridge.StepLimit? limit = null)
     {
+        var began = DateTime.UtcNow;
+        // Stopped by the time limit (or for the user working in Revit), not by a person: what it finished is kept (bug 184).
+        bool AtLimit(Exception ex) =>
+            limit is { Hit: true } && Bridge.Jobs.Running is { CancelRequested: false }
+            && (ex is OperationCanceledException || ex is TargetInvocationException { InnerException: OperationCanceledException });
         var uidoc = app.ActiveUIDocument;
         var doc = uidoc.Document;
 
@@ -154,6 +170,16 @@ public abstract class RevitCodeToolBase : IRevitTool
             }
             catch (Exception ex)
             {
+                // At the limit: its own transactions that committed stay; the one it was in was rolled back by its using block (bug 184).
+                if (AtLimit(ex) && !doc.IsModifiable)
+                {
+                    try
+                    {
+                        if (group.Assimilate() == TransactionStatus.Committed)
+                            return ToolResult.Ok(TimedOutCode.KeptAnswer((int)(DateTime.UtcNow - began).TotalSeconds, Unwrap(ex), log.ToString()));
+                    }
+                    catch (Autodesk.Revit.Exceptions.ApplicationException) { /* rolled back below */ }
+                }
                 var undone = TryRollBack(group);
                 return ToolResult.Error($"The code failed{(undone ? " and everything it changed was rolled back" : "")}. {Unwrap(ex)}\n{log}");
             }
@@ -179,6 +205,17 @@ public abstract class RevitCodeToolBase : IRevitTool
             }
             catch (Exception ex)
             {
+                // Stopped at a loop step by the limit: what came before it is whole, so it is kept and the job carries on from there (bug 184).
+                if (AtLimit(ex) && t.HasStarted() && !t.HasEnded())
+                {
+                    try
+                    {
+                        if (t.Commit() == TransactionStatus.Committed)
+                            return ToolResult.Ok(TimedOutCode.KeptAnswer((int)(DateTime.UtcNow - began).TotalSeconds, Unwrap(ex), log.ToString()));
+                    }
+                    catch (Autodesk.Revit.Exceptions.ApplicationException) { /* rolled back below */ }
+                    return ToolResult.Error($"The code stopped at the time limit and Revit did not accept what it had done, so nothing was changed. {Unwrap(ex)}\n{log}");
+                }
                 if (t.HasStarted() && !t.HasEnded()) t.RollBack();
                 return ToolResult.Error($"The code failed and nothing was changed. {Unwrap(ex)}\n{log}");
             }

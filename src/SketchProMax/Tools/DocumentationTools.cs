@@ -121,6 +121,9 @@ public sealed class TagElementsInViewTool : IRevitTool
         int tagged = 0;
         var reasons = new Dictionary<string, int>();
         void Skip(string why) => reasons[why] = reasons.TryGetValue(why, out var n) ? n + 1 : 1;
+        // In a parent plan with part views, each tag is made through the part view that shows it: same tag, same owner,
+        // but Revit works out a part, not the whole quay (bug 184: 6 s a tag against 30-150 s in a whole-quay parent).
+        var through = new PartViews(doc, target);
         using var t = RevitHelpers.StartTransaction(doc, $"Tag {bic.ToString().Replace("OST_", "")}");
         var reached = 0;
         var stopped = false;
@@ -145,7 +148,7 @@ public sealed class TagElementsInViewTool : IRevitTool
                     // Slabs: points well inside the element's own outline (its bounding box centre can be off the slab, or shared).
                     var spots = isSlab ? InsidePoints(e, center.Z) : [];
                     var at = spots.Count > 0 ? spots[0] : center;
-                    var tag = IndependentTag.Create(doc, target.Id, new Reference(e), leader,
+                    var tag = IndependentTag.Create(doc, through.For(at).Id, new Reference(e), leader,
                         TagMode.TM_ADDBY_CATEGORY, TagOrientation.Horizontal, at);
                     if (tagType is not null && tag.GetTypeId() != tagType.Id)
                     {
@@ -334,3 +337,39 @@ public sealed class CreateScheduleTool : IRevitTool
         });
     }
 }
+
+/// <summary>
+/// A parent plan's dependent (part) views, to create a tag through the one whose crop holds the point (bug 184). A tag
+/// made in a dependent view belongs to its parent and shows in it and in every part view, as one made in the parent
+/// does; Revit only works out much less of the model to place it.
+/// </summary>
+internal sealed class PartViews
+{
+    private readonly View _view;
+    private readonly List<(View View, Transform ToCrop, XYZ Min, XYZ Max)> _parts = [];
+
+    public PartViews(Document doc, View view)
+    {
+        _view = view;
+        try
+        {
+            if (view.GetPrimaryViewId() != ElementId.InvalidElementId) return;
+            foreach (var id in view.GetDependentViewIds())
+                if (doc.GetElement(id) is View part && part.CropBoxActive && part.CropBox is { } box)
+                    _parts.Add((part, box.Transform.Inverse, box.Min, box.Max));
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException) { _parts.Clear(); }
+    }
+
+    /// <summary>The view to create at <paramref name="point"/> through: the part view holding it, else the view itself.</summary>
+    public View For(XYZ point)
+    {
+        foreach (var (view, toCrop, min, max) in _parts)
+        {
+            var p = toCrop.OfPoint(point);
+            if (p.X > min.X && p.X < max.X && p.Y > min.Y && p.Y < max.Y) return view;
+        }
+        return _view;
+    }
+}
+
