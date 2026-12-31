@@ -81,6 +81,31 @@ internal static class PopupAnswer
                m.IndexOf("made changes to model", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
+    /// <summary>
+    /// Revit's timed "Project Not Saved Recently" reminder, by its id (TaskDialog_Project_Not_Saved_Recently) or English text
+    /// ("This project has not been saved recently..."; links 1001 Save the project, 1002 Save and set reminder intervals,
+    /// 1003 Do not save, 1004 Do not save and set reminder intervals). On 31 Dec 2026 it held one port model 3 minutes and
+    /// another 2 while jobs waited and nobody was at the PC (bug 203).
+    /// </summary>
+    public static bool AsksToSaveRecently(string? dialogId, string? message)
+    {
+        var id = (dialogId ?? "").Replace("_", "").Replace(" ", "");
+        if (id.IndexOf("NotSavedRecently", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        var m = message ?? "";
+        return m.IndexOf("not been saved recently", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               m.IndexOf("not saved recently", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>The answer to <see cref="AsksToSaveRecently"/>: the first command link, "Save the project".</summary>
+    public const int SaveTheProject = FirstLink;
+
+    /// <summary>
+    /// Whether Sketch ProMax answers <see cref="AsksToSaveRecently"/>: only while chat jobs work in this Revit, and then
+    /// when nobody is at the PC, or when someone is but a job's call is waiting on Revit behind it. Otherwise it is
+    /// theirs to answer.
+    /// </summary>
+    public static bool SavesRecently(bool jobsWorking, bool nobodyThere, bool callWaiting) => jobsWorking && (nobodyThere || callWaiting);
+
     /// <summary>The model file a question names ("... model N-RVT-X_user.rvt ..."), or "".</summary>
     public static string ModelIn(string? message)
     {
