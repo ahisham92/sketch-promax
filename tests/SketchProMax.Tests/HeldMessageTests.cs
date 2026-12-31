@@ -26,6 +26,12 @@ internal static class HeldMessageTests
             few.Contains("3 element(s)") && few.Contains("5, 12") && few.Contains("deleted 7") && few.Contains("element_readback") && !few.Contains("Claude"), few);
         check("saved check: nothing changed or too many: no list", ReadReuseMath.ChangedSince(since, [], []) == ""
             && ReadReuseMath.ChangedSince(since, Enumerable.Range(1, 61).Select(i => (long)i).ToList(), []) == "", "");
+        check("save reminder (bug 203): Revit's Project Not Saved Recently is known by its id and its text",
+            PopupAnswer.AsksToSaveRecently("TaskDialog_Project_Not_Saved_Recently", null) && PopupAnswer.AsksToSaveRecently(null, "This project has not been saved recently.")
+            && !PopupAnswer.AsksToSaveRecently("TaskDialog_Changes_Not_Saved", "You have made changes to model X that have not been saved."), "");
+        check("save reminder (bug 203): answered with Save the project only while jobs work and nobody is there or a call waits",
+            PopupAnswer.SaveTheProject == 1001 && PopupAnswer.SavesRecently(true, true, false) && PopupAnswer.SavesRecently(true, false, true)
+            && !PopupAnswer.SavesRecently(true, false, false) && !PopupAnswer.SavesRecently(false, true, true), "");
     }
 
     public static void RunSources(string root, Action<string, bool, string> check)

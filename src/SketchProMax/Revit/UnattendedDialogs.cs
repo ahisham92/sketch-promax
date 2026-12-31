@@ -16,6 +16,8 @@ namespace SketchProMax.Revit;
 /// Always answered, whatever runs, with Synchronize with central (bug 168, the user's rule "synchronize by yourself
 /// always"): Revit's timed "Changes Not Synchronized with Central" reminder (<see cref="Chat.PopupAnswer.AsksToSyncOnClose"/>)
 /// and the question when a local copy of a central model closes with changes (<see cref="Chat.PopupAnswer.AsksToSaveOnClose"/>).
+/// Revit's "Project Not Saved Recently" reminder is answered with Save the project while chat jobs work and nobody is at
+/// the PC, or a job's call waits behind it (<see cref="Chat.PopupAnswer.SavesRecently"/>, bug 203).
 ///
 /// Never touched otherwise: a dialog of the user's own command (Synchronize with Central, Link Revit, closing a view or Revit),
 /// which runs outside our work (standing rule: Sketch ProMax never blocks or cancels a Revit command; on 31 Oct 2026 a run
@@ -138,6 +140,39 @@ internal static class UnattendedDialogs
         try { Tools.ActivityLog.Note(taken ? "popup_answered" : "popup_left", line + (id.Length > 0 ? $" [{id}]" : "")); } catch (Exception) { }
     }
 
+    private static void SaveRecently(object? sender, TaskDialogShowingEventArgs e)
+    {
+        var model = "";
+        try { model = (sender as UIApplication)?.ActiveUIDocument?.Document?.Title ?? ""; } catch (Exception) { }
+        var on = model.Length > 0 ? model + ": " : "";
+        var id = e.DialogId ?? "";
+        bool jobs = false, nobody = false, waiting = false;
+        try
+        {
+            jobs = Chat.ChatPane.JobsWorking;
+            nobody = Chat.Away.On || Chat.Autopilot.Unattended || SwitchGate.SinceInput() >= Chat.Away.NoInputFor;
+            waiting = App.Dispatcher?.HasWork == true;
+        }
+        catch (Exception) { }
+        if (!Chat.PopupAnswer.SavesRecently(jobs, nobody, waiting))
+        {
+            try { Tools.ActivityLog.Note("popup_left", on + $"Revit asked to save the project ({id}); left to you: " + (jobs ? "you are at the PC and no job is waiting on Revit." : "no chat jobs are working.")); }
+            catch (Exception) { }
+            return;
+        }
+        bool taken;
+        try { taken = e.OverrideResult(Chat.PopupAnswer.SaveTheProject); } catch (Exception) { taken = false; }
+        var line = taken
+            ? on + "Revit asked to save the project (not saved recently): Sketch ProMax answered Save the project, so the jobs waiting on Revit carried on."
+            : on + $"Revit asked to save the project ({id}); Save the project wasn't taken, so it waits for a click.";
+        if (taken)
+        {
+            if (Chat.Autopilot.Unattended) Chat.Autopilot.Log(Chat.AutopilotEntry.Popup, line);
+            else if (Chat.Away.On) Chat.Away.Note(line);
+        }
+        try { Tools.ActivityLog.Note(taken ? "popup_answered" : "popup_left", line + (id.Length > 0 ? $" [{id}]" : "")); } catch (Exception) { }
+    }
+
     private static void OnDialog(object? sender, DialogBoxShowingEventArgs e)
     {
         try
@@ -154,6 +189,12 @@ internal static class UnattendedDialogs
             if (e is TaskDialogShowingEventArgs closing && Chat.PopupAnswer.AsksToSaveOnClose(closing.DialogId, closing.Message))
             {
                 if (LocalOfCentral(sender, Chat.PopupAnswer.ModelIn(closing.Message)) is { } file) SyncOnClose(sender, closing, file);
+                return;
+            }
+            // "Project Not Saved Recently": Save the project while jobs wait on Revit and nobody is there to click it (bug 203).
+            if (e is TaskDialogShowingEventArgs saveReminder && Chat.PopupAnswer.AsksToSaveRecently(saveReminder.DialogId, saveReminder.Message))
+            {
+                SaveRecently(sender, saveReminder);
                 return;
             }
             // Only while our work runs on Revit's thread: the user's own commands' dialogs show as usual.
