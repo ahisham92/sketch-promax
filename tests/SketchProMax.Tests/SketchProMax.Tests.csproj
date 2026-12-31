@@ -68,6 +68,7 @@
     <Compile Include="../../src/SketchProMax/Tools/BerthCompleteness.cs" Link="BerthCompleteness.cs" />
     <Compile Include="../../src/SketchProMax/Tools/Rigid2.cs" Link="Rigid2.cs" />
     <Compile Include="../../src/SketchProMax/Tools/BerthSheetCopyMath.cs" Link="BerthSheetCopyMath.cs" />
+    <Compile Include="../../src/SketchProMax/Tools/JobExample.cs" Link="JobExample.cs" />
     <Compile Include="../../src/SketchProMax/Tools/TimedOutCode.cs" Link="TimedOutCode.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SheetContentMath.cs" Link="SheetContentMath.cs" />
     <Compile Include="../../src/SketchProMax/Tools/SubmissionFormatKept.cs" Link="SubmissionFormatKept.cs" />

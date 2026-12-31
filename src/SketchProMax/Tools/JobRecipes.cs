@@ -339,6 +339,25 @@ internal static class JobRecipes
     }
 
     /// <summary>The hint for a new job's title and task on <paramref name="model"/>, or "" (nothing alike, or any trouble).</summary>
+    /// <summary>
+    /// The closest done job to start from (its first step), when one is alike enough to replay (bug 207); null when none.
+    /// </summary>
+    public static (Recipe Recipe, Step Step)? FirstOf(string title, string task, string? exceptKey, string? model)
+    {
+        try
+        {
+            List<Recipe> index;
+            lock (Gate) index = ReadIndex();
+            foreach (var (r, score) in Best(WithShared(index, ReadIndex(SharedFolder)), title, task, exceptKey, 3, model, Alike))
+            {
+                var steps = r.Shared ? ReadSteps(SharedFolder, r.Key) ?? [] : StepsOf(r, index);
+                if (steps.Count > 0) return (r, steps[0]);
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
     public static string HintFor(string title, string task, string? exceptKey, string? model)
     {
         try

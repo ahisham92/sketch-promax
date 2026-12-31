@@ -63,7 +63,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
         return run.Answer();
     }
 
-    private static async Task<ToolResult> InSteps(Bridge.Job job, Bridge.JobControl? chat, Run run)
+    internal static async Task<ToolResult> InSteps(Bridge.Job job, Bridge.JobControl? chat, Run run, string tool = ToolName)
     {
         bool Stopping() => job.CancelRequested || chat?.Halting == true;
         try
@@ -71,10 +71,10 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             for (var done = false; !done;)
             {
                 if (Stopping()) return run.Answer(stopped: true);
-                await Revit.GiveWay.WaitAsync(Stopping, ToolName).ConfigureAwait(false);
+                await Revit.GiveWay.WaitAsync(Stopping, tool).ConfigureAwait(false);
                 done = await App.Dispatcher.InvokeAsync(app =>
                 {
-                    Revit.RunningCall.Begin("the chat", ToolName, app.ActiveUIDocument?.Document?.Title, null);
+                    Revit.RunningCall.Begin("the chat", tool, app.ActiveUIDocument?.Document?.Title, null);
                     try
                     {
                         if (app.ActiveUIDocument?.Document is not { } doc || doc.Title != run.Model)
@@ -112,8 +112,11 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             public required long Target { get; init; }
             public required string SourceNumber { get; init; }
             public required string TargetNumber { get; init; }
-            public required int From { get; init; }
-            public required int To { get; init; }
+            /// <summary>How the finished one's names read on the other one (berth number, zone, level...).</summary>
+            public required BerthSheetCopyMath.Swap Names { get; init; }
+            /// <summary>The finished one and the other, for the answer: "berth 7" and "berth 6", or the sheet numbers.</summary>
+            public required string FromLabel { get; init; }
+            public required string ToLabel { get; init; }
             public List<(long Source, long? Target, string How)> Views { get; } = [];
             public List<ViewWork> Done { get; } = [];
             public List<string> SheetChanges { get; } = [];
@@ -179,7 +182,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
                     var number = BerthSheetCopyMath.SwapBerth(s.SheetNumber, from, to);
                     var t = all.FirstOrDefault(x => x.SheetNumber.Equals(number, StringComparison.OrdinalIgnoreCase));
                     if (t is null) { missing.Add($"{number}: no such sheet (make it first, e.g. build_berth_sheets_from_template)"); continue; }
-                    var work = new SheetWork { Source = s.Id.Value, Target = t.Id.Value, SourceNumber = s.SheetNumber, TargetNumber = t.SheetNumber, From = from, To = to };
+                    var work = new SheetWork { Source = s.Id.Value, Target = t.Id.Value, SourceNumber = s.SheetNumber, TargetNumber = t.SheetNumber, Names = BerthSheetCopyMath.Swap.Berths(from, to), FromLabel = $"berth {from}", ToLabel = $"berth {to}" };
                     var sp = Placed(doc, s); var tp = Placed(doc, t);
                     foreach (var (a, b, how) in BerthSheetCopyMath.Pair(sp, tp, from, to))
                     {
@@ -192,6 +195,94 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             if (run.Sheets.Count == 0) { why = "No sheet of those berths to work on: " + string.Join("; ", missing); return null; }
             run._unmatched.AddRange(missing);
             return run;
+        }
+
+        /// <summary>
+        /// copy_sheet_like (bug 207): any finished sheets or views and the ones to make like them, not only berths. The other
+        /// sheet is given (target_sheets, in the same order) or found by swapping words of the sheet number and name
+        /// (swap, e.g. ZONE A -> ZONE B, LEVEL 02 -> LEVEL 03, -A- -> -B-); views on them pair by name with the same swap,
+        /// then by detail number. Views not on a sheet are given as source_views and target_views, in the same order.
+        /// </summary>
+        public static Run? PlanLike(Document doc, ToolArgs args, out string? why)
+        {
+            why = null;
+            var all = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => !s.IsPlaceholder).ToList();
+            var swap = BerthSheetCopyMath.Swap.Of(SwapPairs(args));
+            var run = new Run
+            {
+                Model = doc.Title, CheckOnly = args.OptBool("check_only"), Parts = args.StringList("parts").Select(p => p.Trim().ToLowerInvariant()).ToHashSet(),
+                ReachMm = args.OptDouble("match_reach_mm") is > 0 and var r ? r : 1500,
+            };
+            var missing = new List<string>();
+            ViewSheet? SheetOf(string text)
+            {
+                text = text.Trim();
+                if (long.TryParse(text, out var id) && doc.GetElement(new ElementId(id)) is ViewSheet byId) return byId;
+                return all.FirstOrDefault(s => s.SheetNumber.Equals(text, StringComparison.OrdinalIgnoreCase))
+                       ?? all.Where(s => s.SheetNumber.EndsWith(text, StringComparison.OrdinalIgnoreCase)).OrderBy(s => s.SheetNumber.Length).FirstOrDefault();
+            }
+            var sources = args.StringList("source_sheets");
+            var targets = args.StringList("target_sheets");
+            // No sheets named: every sheet whose number or name has a word the swap changes, and whose swapped one exists.
+            if (sources.Count == 0 && targets.Count == 0 && !swap.IsEmpty && args.StringList("source_views").Count == 0)
+                sources = all.Where(s => swap.Apply(s.SheetNumber) != s.SheetNumber || swap.Apply(s.Name) != s.Name)
+                    .Where(s => all.Any(x => x.Id != s.Id && (x.SheetNumber.Equals(swap.Apply(s.SheetNumber), StringComparison.OrdinalIgnoreCase)
+                        || swap.Apply(s.SheetNumber) == s.SheetNumber && x.Name.Equals(swap.Apply(s.Name), StringComparison.OrdinalIgnoreCase))))
+                    .OrderBy(s => s.SheetNumber, StringComparer.Ordinal).Select(s => s.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            if (targets.Count > 0 && targets.Count != sources.Count) { why = "Give as many target_sheets as source_sheets (the first is made like the first, and so on)."; return null; }
+            for (var i = 0; i < sources.Count; i++)
+            {
+                if (SheetOf(sources[i]) is not { } s) { missing.Add($"{sources[i]}: no such sheet"); continue; }
+                ViewSheet? t;
+                if (targets.Count > 0) t = SheetOf(targets[i]);
+                else if (swap.IsEmpty) { why = "Give target_sheets, or swap (which words of the finished sheet's number and name differ on the other one)."; return null; }
+                else
+                {
+                    var number = swap.Apply(s.SheetNumber); var name = swap.Apply(s.Name);
+                    t = all.FirstOrDefault(x => x.Id != s.Id && x.SheetNumber.Equals(number, StringComparison.OrdinalIgnoreCase))
+                        ?? all.FirstOrDefault(x => x.Id != s.Id && number == s.SheetNumber && x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                }
+                if (t is null || t.Id == s.Id) { missing.Add($"{(targets.Count > 0 ? targets[i] : swap.Apply(s.SheetNumber))}: no such sheet (make it first)"); continue; }
+                var work = new SheetWork { Source = s.Id.Value, Target = t.Id.Value, SourceNumber = s.SheetNumber, TargetNumber = t.SheetNumber, Names = swap, FromLabel = s.SheetNumber, ToLabel = t.SheetNumber };
+                foreach (var (a, b, how) in BerthSheetCopyMath.Pair(Placed(doc, s), Placed(doc, t), swap))
+                {
+                    work.Views.Add((a.ViewId, b?.ViewId, how));
+                    if (b is null) work.Missing.Add($"view '{swap.Apply(a.Name)}' is not on {t.SheetNumber} (place it first)");
+                }
+                run.Sheets.Add(work);
+            }
+            var sv = args.StringList("source_views"); var tv = args.StringList("target_views");
+            if (sv.Count != tv.Count) { why = "Give as many target_views as source_views (the first is made like the first, and so on)."; return null; }
+            var views = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate).ToList();
+            View? ViewOf(string text) => long.TryParse(text.Trim(), out var id) && doc.GetElement(new ElementId(id)) is View byId ? byId
+                : views.FirstOrDefault(v => v.Name.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase));
+            Viewport? On(View v) => new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(p => p.ViewId == v.Id);
+            for (var i = 0; i < sv.Count; i++)
+            {
+                if (ViewOf(sv[i]) is not { } a) { missing.Add($"view {sv[i]}: not found"); continue; }
+                if (ViewOf(tv[i]) is not { } b || b.Id == a.Id) { missing.Add($"view {tv[i]}: not found"); continue; }
+                var work = new SheetWork
+                {
+                    Source = On(a)?.SheetId.Value ?? 0, Target = On(b)?.SheetId.Value ?? 0, SourceNumber = a.Name, TargetNumber = b.Name,
+                    Names = swap, FromLabel = $"'{a.Name}'", ToLabel = $"'{b.Name}'",
+                };
+                if (work.Source == 0 || work.Target == 0) work = new SheetWork { Source = 0, Target = 0, SourceNumber = a.Name, TargetNumber = b.Name, Names = swap, FromLabel = $"'{a.Name}'", ToLabel = $"'{b.Name}'" };
+                work.Views.Add((a.Id.Value, b.Id.Value, "given"));
+                run.Sheets.Add(work);
+            }
+            if (run.Sheets.Count == 0) { why = "Nothing to work on" + (missing.Count > 0 ? ": " + string.Join("; ", missing) : ": give source_sheets (with target_sheets or swap) or source_views with target_views."); return null; }
+            run._unmatched.AddRange(missing);
+            return run;
+        }
+
+        private static List<(string From, string To)> SwapPairs(ToolArgs args)
+        {
+            var list = new List<(string, string)>();
+            if (args.Raw.TryGetValue("swap", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var x in e.EnumerateArray())
+                    if (x.ValueKind == System.Text.Json.JsonValueKind.Object && x.TryGetProperty("from", out var f) && x.TryGetProperty("to", out var t))
+                        list.Add((f.GetString() ?? "", t.GetString() ?? ""));
+            return list;
         }
 
         private readonly List<string> _unmatched = [];
@@ -224,11 +315,11 @@ public sealed class CopySheetFromBerthTool : IRevitTool
 
         private void Schedules(Document doc, SheetWork sheet)
         {
-            if (doc.GetElement(new ElementId(sheet.Source)) is not ViewSheet s || doc.GetElement(new ElementId(sheet.Target)) is not ViewSheet t) return;
+            if (sheet.Source <= 0 || doc.GetElement(new ElementId(sheet.Source)) is not ViewSheet s || doc.GetElement(new ElementId(sheet.Target)) is not ViewSheet t) return;
             var mine = SheetElements.Of(doc, t.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(i => !i.IsTitleblockRevisionSchedule).ToList();
             foreach (var si in SheetElements.Of(doc, s.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(i => !i.IsTitleblockRevisionSchedule))
             {
-                var name = BerthSheetCopyMath.SwapBerth(si.Name, sheet.From, sheet.To);
+                var name = sheet.Names.Apply(si.Name);
                 var ti = mine.FirstOrDefault(i => i.Name == name) ?? mine.FirstOrDefault(i => i.ScheduleId == si.ScheduleId);
                 if (ti is null) { sheet.Missing.Add($"schedule '{name}' is not on {t.SheetNumber}"); continue; }
                 var d = si.Point - ti.Point;
@@ -244,7 +335,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             if (doc.GetElement(new ElementId(sourceId)) is not View sv || doc.GetElement(new ElementId(targetId)) is not View tv) return;
             var work = new ViewWork { Source = sv.Name, Target = tv.Name, How = how };
             sheet.Done.Add(work);
-            Viewport? Port(long sheetId, View v) => SheetElements.Of(doc, new ElementId(sheetId)).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(p => p.ViewId == v.Id);
+            Viewport? Port(long sheetId, View v) => sheetId > 0 ? SheetElements.Of(doc, new ElementId(sheetId)).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(p => p.ViewId == v.Id) : null;
             if (sv.ViewType != tv.ViewType) { work.Left.Add($"different kinds of view ({sv.ViewType} and {tv.ViewType}): only the viewport is matched"); }
             var pair = BerthSheetCopy.Pair(doc, sv, tv, Port(sheet.Source, sv), Port(sheet.Target, tv), ReachMm);
             work.Fitted = pair.Fitted;
@@ -261,9 +352,9 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             if (pair.Fitted < 3 && sv.ViewType == tv.ViewType)
                 work.Left.Add($"only {pair.Fitted} element(s) of the two views could be matched, so positions follow the crops only: check this view");
             if (sv.ViewType != tv.ViewType) return;
-            var (from, to) = (sheet.From, sheet.To);
+            var names = sheet.Names;
             // The look first (a view template or filter decides what shows), then the grid heads, then the viewport.
-            if (Wants("settings")) Changes(doc, work, "view settings", () => BerthSheetCopy.Settings(doc, pair, from, to));
+            if (Wants("settings")) Changes(doc, work, "view settings", () => BerthSheetCopy.Settings(doc, pair, names));
             if (Wants("grids")) Changes(doc, work, "grid heads", () => BerthSheetCopy.Grids(doc, pair));
             if (Wants("viewports")) Changes(doc, work, "viewport", () => BerthSheetCopy.Port(doc, pair));
 
@@ -273,8 +364,8 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             if (kinds.Count == 0) return;
             var source = BerthSheetCopy.Annotations(doc, sv);
             var target = BerthSheetCopy.Annotations(doc, tv);
-            var sn = source.Select(e => (e, n: BerthSheetCopy.Note(doc, pair, e, true, from, to))).Where(x => x.n is not null && kinds.Contains(x.n.Kind)).ToList();
-            var tn = target.Select(e => (e, n: BerthSheetCopy.Note(doc, pair, e, false, from, to))).Where(x => x.n is not null && kinds.Contains(x.n.Kind)).ToList();
+            var sn = source.Select(e => (e, n: BerthSheetCopy.Note(doc, pair, e, true, names))).Where(x => x.n is not null && kinds.Contains(x.n.Kind)).ToList();
+            var tn = target.Select(e => (e, n: BerthSheetCopy.Note(doc, pair, e, false, names))).Where(x => x.n is not null && kinds.Contains(x.n.Kind)).ToList();
             var same = Math.Max(1.5 * tv.Scale, 50) * BerthSheetCopy.Mm;
             var verdicts = BerthSheetCopyMath.Compare(sn.Select(x => x.n!).ToList(), tn.Select(x => x.n!).ToList(), same);
             var byId = source.Concat(target).GroupBy(e => e.Id.Value).ToDictionary(g => g.Key, g => g.First());
@@ -284,14 +375,14 @@ public sealed class CopySheetFromBerthTool : IRevitTool
                 {
                     case BerthSheetCopyMath.Verdict.Same: work.Same++; break;
                     case BerthSheetCopyMath.Verdict.Extra:
-                        work.Left.Add($"extra {t!.Kind} {Label(t)} on berth {to} (not on berth {from}'s view; left as it is)");
+                        work.Left.Add($"extra {t!.Kind} {Label(t)} on {sheet.ToLabel} (not on {sheet.FromLabel}'s view; left as it is)");
                         break;
                     case BerthSheetCopyMath.Verdict.Moved when s is not null && t is not null:
-                        if (CheckOnly) { work.Left.Add($"{s.Kind} {Label(s)} sits {off / BerthSheetCopy.Mm:0} mm from where it is on berth {from}" + (s.Extra != t.Extra ? $" ({t.Extra} instead of {s.Extra})" : "")); break; }
+                        if (CheckOnly) { work.Left.Add($"{s.Kind} {Label(s)} sits {off / BerthSheetCopy.Mm:0} mm from where it is on {sheet.FromLabel}" + (s.Extra != t.Extra ? $" ({t.Extra} instead of {s.Extra})" : "")); break; }
                         var se = byId[s.Id]; var te = byId[t.Id];
                         _todo.Enqueue(d =>
                         {
-                            if (Write(d, "Sketch ProMax: annotation as on the finished berth", () => BerthSheetCopy.Move(d, pair, se, te)) is { } err) work.Left.Add($"{s.Kind} {Label(s)} not moved: {err}");
+                            if (Write(d, "Sketch ProMax: annotation as on the finished example", () => BerthSheetCopy.Move(d, pair, se, te)) is { } err) work.Left.Add($"{s.Kind} {Label(s)} not moved: {err}");
                             else work.Moved++;
                         });
                         break;
@@ -301,7 +392,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
                         _todo.Enqueue(d =>
                         {
                             string? why = null;
-                            var err = Write(d, "Sketch ProMax: annotation as on the finished berth", () => why = BerthSheetCopy.Make(d, pair, me, from, to));
+                            var err = Write(d, "Sketch ProMax: annotation as on the finished example", () => why = BerthSheetCopy.Make(d, pair, me, names));
                             if (err is not null || why is not null) work.Left.Add($"missing {s.Kind} {Label(s)}: {why ?? err}");
                             else work.Made++;
                         });
@@ -328,7 +419,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
                 return;
             }
             List<string> made = [];
-            if (Write(doc, "Sketch ProMax: " + what + " as on the finished berth", () => made = change()) is { } err) work.Left.Add($"{what} not copied: {err}");
+            if (Write(doc, "Sketch ProMax: " + what + " as on the finished example", () => made = change()) is { } err) work.Left.Add($"{what} not copied: {err}");
             else work.Changed.AddRange(made);
         }
 
@@ -396,7 +487,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
                 notFound = _unmatched.Count > 0 ? _unmatched : null,
                 sheets,
                 next = CheckOnly
-                    ? "Run it again without check_only to make these sheets like the finished berth's in one go."
+                    ? "Run it again without check_only to make these sheets like the finished ones in one go."
                     : "What is under 'left' still differs: fix only those (they need a decision or a different element), then look at each sheet once.",
             });
         }

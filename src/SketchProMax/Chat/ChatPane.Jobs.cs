@@ -142,6 +142,17 @@ internal static class ChatJobs
     /// <summary>The connection: the model job <paramref name="key"/> was given (chat_jobs start model=…), or null.</summary>
     public static string? ModelOf(string key) => BoardFor(key)?.FindKey(key) is { RevitModel.Length: > 0 } job ? job.RevitModel : null;
 
+    /// <summary>The bridge: job <paramref name="key"/>'s first step while not done yet (JobExample, bug 207), else null.</summary>
+    public static SketchProMax.Tools.JobExample.FirstStep? FirstStepOf(string key) =>
+        JobBoard.IsChatKey(key) || BoardFor(key)?.FindKey(key) is not { FirstStepDone: false, FirstStep.Length: > 0 } job ? null
+        : SketchProMax.Tools.JobExample.FirstStep.FromJson(job.FirstStep);
+
+    /// <summary>The bridge: job <paramref name="key"/> took its first step (or said why the example doesn't fit).</summary>
+    public static void FirstStepTaken(string key, string? skipped)
+    {
+        if (!JobBoard.IsChatKey(key)) BoardFor(key)?.MarkFirstStep(key, skipped);
+    }
+
     /// <summary>The bridge: job <paramref name="key"/> (not a chat) calls a tool that changes the model (JobBoard.MarkChanged).</summary>
     public static void ChangesModel(string key)
     {
@@ -545,6 +556,27 @@ internal sealed partial class ChatPane
         }
     }
 
+    /// <summary>
+    /// A new job's first step (bug 207): for a check, the copy its job started from, now as the one check; else the closest
+    /// finished example of its work (a finished sheet, a saved tool, an earlier job's steps). Null when there is none.
+    /// </summary>
+    private SketchProMax.Tools.JobExample.FirstStep? ExampleFor(ChatJob job)
+    {
+        try
+        {
+            if (job.ReviewOf > 0)
+            {
+                var checkedJob = _board?.Find(job.ReviewOf);
+                if (SketchProMax.Tools.JobExample.FirstStep.FromJson(checkedJob?.FirstStep) is { Tool: SketchProMax.Tools.JobExample.FromBerth or SketchProMax.Tools.JobExample.Like } copy)
+                    return copy with { Why = "the job you check started from this finished example: run it once, with check_only, and its list is your check" };
+                return checkedJob is null ? null : SketchProMax.Tools.JobExample.For(checkedJob.Title, checkedJob.Task, null, null, check: true);
+            }
+            if (job.GoalCheck != 0 || job.ReadOnly) return null;
+            return SketchProMax.Tools.JobExample.For(job.Title, job.Task, ReadyTools(), SketchProMax.Tools.JobRecipes.FirstOf(job.Title, job.Task, job.Key, _conv.Key));
+        }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>The ready-made tools on this PC, for a new job's hints (bug 128).</summary>
     private static List<SketchProMax.Tools.WorkedCode.ReadyTool> ReadyTools() => SketchProMax.Tools.LearnedTools.Ready();
 
@@ -573,6 +605,13 @@ internal sealed partial class ChatPane
             // And the kept code that did its kind of work, so it starts from that rather than writing it again (bug 127).
             // A job like one done before (in any chat) replays its steps (bug 135).
             if (SketchProMax.Tools.JobRecipes.HintFor(job.Title, job.Task, job.Key, _conv.Key) is { Length: > 0 } replay) message = message with { Text = message.Text + replay };
+            // And its first step: the closest finished example, which the bridge holds it to (bug 207).
+            if (ExampleFor(job) is { } first)
+            {
+                job.FirstStep = first.ToJson();
+                job.FirstStepDone = false;
+                message = message with { Text = message.Text + SketchProMax.Tools.JobExample.TaskLine(first) };
+            }
             if (SketchProMax.Tools.WorkedCode.JobHintFor(job.Title + " " + job.Task, ReadyTools()) is { Length: > 0 } kept) message = message with { Text = message.Text + kept };
             session = Guid.NewGuid().ToString();
             JobSessions.Set(folder, job.Key, session);

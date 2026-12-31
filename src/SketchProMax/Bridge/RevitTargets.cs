@@ -141,7 +141,84 @@ internal sealed class RevitTargets
     /// <summary>A chat's job works in another Revit window now ("reading") or is back to thinking ("").</summary>
     public static Action<string, string>? RemoteActivity;
 
-        public async Task<ConnectorResult> CallAsync(string name, IDictionary<string, JsonElement>? arguments, CancellationToken ct)
+    /// <summary>The add-in: job <paramref name="key"/>'s first step while it isn't done (Tools.JobExample, bug 207), else null.</summary>
+    public static Func<string, Tools.JobExample.FirstStep?>? JobFirstStep;
+
+    /// <summary>The add-in: job <paramref name="key"/> took its first step, or said why the example doesn't fit.</summary>
+    public static Action<string, string?>? FirstStepTaken;
+
+    /// <summary>The add-in: whether a tool changes the model (the first step holds changes, not looks).</summary>
+    public static Func<string, bool>? ChangesModel;
+
+    /// <summary>Items one each call may run at most.</summary>
+    public const int EachMax = 40;
+
+    /// <summary>
+    /// A call of the chat's, held to its job's first step (the finished example) and to running one step for many items
+    /// in one call (bug 207); a code call with each=[…] runs kept code once per item, one after another.
+    /// </summary>
+    public async Task<ConnectorResult> CallAsync(string name, IDictionary<string, JsonElement>? arguments, CancellationToken ct)
+    {
+        var job = _caller.FromChat && _caller.Job is { Length: > 0 } j ? j : null;
+        var code = name is "run_revit_code" or "run_revit_query_code";
+        if (code && arguments is not null && arguments.TryGetValue("each", out var each) && each.ValueKind == JsonValueKind.Array)
+            return await EachAsync(name, arguments, each, ct).ConfigureAwait(false);
+        var said = arguments is not null && arguments.TryGetValue(Tools.JobExample.NotLike, out var nl) && nl.ValueKind == JsonValueKind.String
+            && (nl.GetString() ?? "").Trim().Length >= Tools.JobExample.ReasonLength;
+        var text = code && arguments is not null && arguments.TryGetValue("code", out var ce) && ce.ValueKind == JsonValueKind.String ? ce.GetString() ?? "" : "";
+        if (job is not null)
+        {
+            Tools.JobExample.FirstStep? first = null;
+            try { first = JobFirstStep?.Invoke(job); } catch (Exception) { first = null; }
+            if (first is not null)
+            {
+                var changes = false;
+                try { changes = ChangesModel?.Invoke(name) == true; } catch (Exception) { }
+                switch (Tools.JobExample.Gate(first, name, arguments, changes, out var reason))
+                {
+                    case Tools.JobExample.Verdict.Refuse: return Text(Tools.JobExample.Refusal(first, name), true);
+                    case Tools.JobExample.Verdict.RunAndDone or Tools.JobExample.Verdict.RunSkipped: FirstStepTaken?.Invoke(job, reason); break;
+                }
+            }
+            // The same code a third time with only numbers changed: the rest in one call instead.
+            if (code && !said && text.Length > 0 && !arguments!.ContainsKey("from")
+                && Tools.JobExample.StepsOf(job).Repeats(text) is { Runs: >= Tools.JobExample.Trials } again)
+                return Text(Tools.JobExample.SameStepRefusal(name, Tools.KeptRun.Ran.IdOf(again.FirstCode), again.Runs), true);
+        }
+        var result = await CallOnceAsync(name, Tools.JobExample.Without(arguments), ct).ConfigureAwait(false);
+        if (job is not null && code && text.Length > 0 && !result.IsError) Tools.JobExample.StepsOf(job).Worked(text);
+        return result;
+    }
+
+    /// <summary>
+    /// Kept code run once per item (each: one list of replacements per item), one call after another, stopping at the first
+    /// that fails; one answer with what each did.
+    /// </summary>
+    private async Task<ConnectorResult> EachAsync(string name, IDictionary<string, JsonElement> arguments, JsonElement each, CancellationToken ct)
+    {
+        if (!arguments.TryGetValue("from", out var from) || from.ValueKind != JsonValueKind.String)
+            return Text("each needs from: the id of the code that worked for the first item (\"Ran as r…\"), then one list of replacements per item.", true);
+        var items = each.EnumerateArray().ToList();
+        if (items.Count == 0) return Text("each is empty: give one list of replacements per item.", true);
+        if (items.Count > EachMax) return Text($"each takes at most {EachMax} items in one call; send the rest in a second call.", true);
+        var description = arguments.TryGetValue("description", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : "";
+        var sb = new System.Text.StringBuilder();
+        var done = 0;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (ct.IsCancellationRequested) break;
+            var one = arguments.Where(kv => kv.Key is not ("each" or "replace" or "description")).ToDictionary(kv => kv.Key, kv => kv.Value);
+            one["replace"] = items[i].ValueKind == JsonValueKind.Array ? items[i] : JsonSerializer.SerializeToElement(new[] { items[i] });
+            one["description"] = JsonSerializer.SerializeToElement($"{description} (item {i + 1} of {items.Count})".Trim());
+            var r = await CallAsync(name, one, ct).ConfigureAwait(false);
+            sb.Append($"Item {i + 1} of {items.Count}: ").Append(r.IsError ? "FAILED: " : "").Append(r.Text.Length > 1200 ? r.Text.Substring(0, 1200) + "…" : r.Text).Append("\n\n");
+            if (r.IsError) return Text(sb.Append($"Stopped at item {i + 1}: {done} of {items.Count} done. Fix that item's replacements (or the code) and send the rest again.").ToString(), true);
+            done++;
+        }
+        return Text(sb.Append($"{done} of {items.Count} done in one call.").ToString(), done < items.Count);
+    }
+
+    private async Task<ConnectorResult> CallOnceAsync(string name, IDictionary<string, JsonElement>? arguments, CancellationToken ct)
     {
         if (name == ConnectorTools.StatusTool)
             return Text("Install the Sketch ProMax add-in, start Revit and open a model, then restart this app so the Revit tools load.", true);

@@ -71,6 +71,9 @@ public sealed class BridgeServer
             return (expanded, error);
         };
         RevitTargets.Touched = Chat.ChatJobs.Touched;
+        RevitTargets.JobFirstStep = Chat.ChatJobs.FirstStepOf;
+        RevitTargets.FirstStepTaken = Chat.ChatJobs.FirstStepTaken;
+        RevitTargets.ChangesModel = tool => _registry.Find(tool) is { ModifiesModel: true } || LearnedTools.Load(tool) is { ModifiesModel: true };
         RevitTargets.RemoteGuard = (key, tool) => _registry.Find(tool) is { ModifiesModel: true } && Chat.ChatJobs.IsCheck(key)
             ? $"This job only reads (it checks work, or reads before the plan is approved), so it can't change the model ({tool} changes it). Read and check only, and put what needs changing in your answer, ending with the line your task asks for."
             : null;

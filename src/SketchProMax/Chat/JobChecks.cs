@@ -130,6 +130,9 @@ internal static class JobReview
         $"Its task:\n{done.Task.Trim()}\n\n" +
         (LaterAsks(done) is { Length: > 0 } later ? $"What it was asked later, while it worked (part of its task too):\n{later}\n\n" : "") +
         $"Its report:\n{(done.Summary.Trim().Length > 0 ? done.Summary.Trim() : "(it gave none)")}\n\n" +
+        (done.FirstStepSkipped.Trim().Length > 0
+            ? $"It was to start from a finished example and said that doesn't fit, because: {Cut(done.FirstStepSkipped.Trim(), 400)}\nJudge whether that holds.\n\n"
+            : "") +
         (done.PassedAt != default
             ? $"This work already PASSED a check. Since then the job was asked only this:\n{(AsksSince(done, done.PassedAt) is { Length: > 0 } since ? since : "(nothing new)")}\n" +
               "Check only that, and that the parts that passed are still there. Don't raise a part or a demand the earlier check didn't " +
