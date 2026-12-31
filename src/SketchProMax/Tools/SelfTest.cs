@@ -654,6 +654,18 @@ internal static partial class SelfTest
 
     private static IEnumerable<Case> ChangeCases() =>
     [
+        new("copy_sheet_from_berth", c =>
+        {
+            // Check only, on a berth sheet whose sheet for another berth exists too.
+            var sheets = new FilteredElementCollector(c.Doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !x.IsPlaceholder).ToList();
+            var numbers = sheets.Select(x => x.SheetNumber).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in sheets)
+                if (BerthSheetCopyMath.BerthOf(x.SheetNumber) is int b and > 0)
+                    foreach (var other in Enumerable.Range(1, 20).Where(o => o != b))
+                        if (numbers.Contains(BerthSheetCopyMath.SwapBerth(x.SheetNumber, b, other)))
+                            return new { source_sheets = new[] { x.SheetNumber }, target_berths = new[] { other }, check_only = true };
+            throw new Skip("the model has no sheets of two berths");
+        }),
         // Levels, grids and new geometry go in an empty area east of the model.
         new("create_levels", c => new { levels = new[] { new { name = "Self-test level", elevation = c.P(new FilteredElementCollector(c.Doc).OfClass(typeof(Level)).Cast<Level>().Select(l => l.Elevation).DefaultIfEmpty(0).Max() * 304.8 + 3000) } }, create_plans = true }),
         new("create_grids", c => new { lines = new[] { new { name = "ST1", start = c.At(0, -2000), end = c.At(0, 12000) }, new { name = "ST2", start = c.At(6000, -2000), end = c.At(6000, 12000) }, new { name = "STA", start = c.At(-1000, 5000), end = c.At(7000, 5000) } } }),
