@@ -1016,6 +1016,8 @@ internal sealed partial class ChatPane
                 {
                     Tools.ActivityLog.Note("job_sent_back", $"job {checkedJob.Number} after check {checkedJob.Reviews}: {JobBoard.OneLine(checkedJob.Review, 200)}");
                     _board.Message(checkedJob.Number, JobReview.FixMessage(checkedJob), now);
+                    // From here the model's changes are kept for its next check, so that check reads only what changed (bug 204).
+                    if (JobModelTitle(checkedJob) is { Length: > 0 } watched) Revit.ChangeTracker.WatchTitle(watched, "check:" + checkedJob.Key);
                     JobsChanged();
                     PumpJobs();
                     SaveSoon();
@@ -1027,7 +1029,7 @@ internal sealed partial class ChatPane
         if (job.State is not (JobBoard.Done or JobBoard.Failed) && !job.OverBudget || job.Review == JobReview.Pending) return;
         // Finished: a second worker checks the work in the model first (Settings > Chat).
         if (job.State == JobBoard.Done && _board is { } board && JobReview.Wanted(AgentSettings.Load().ChatJobReview, Run is { Active: true }, job)
-            && board.StartReview(job.Number, now, AskedWords(job.Created), ChatRecall.Join(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id))) is { } check)
+            && board.StartReview(job.Number, now, AskedWords(job.Created), ChatRecall.Join(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)), ChangedSinceCheck(job)) is { } check)
         {
             ChatJobs.Assign(check, ChatAuto.Everyday);
             ShowJobCards();
@@ -1792,5 +1794,16 @@ internal sealed partial class ChatPane
         Status(sent == JobBoard.Delivery.Soon ? $"Sent to job {number}. It gets it with its next step: a correction is fixed now, new work is done after."
             : sent == JobBoard.Delivery.Reopened ? $"Sent to job {number}. It carries on with it."
             : $"Sent to job {number}. It reads it as soon as it finishes what it is doing now.", spin: false);
+    }
+
+    /// <summary>The model a job works on, by its title (its own model, else its chat's).</summary>
+    private string JobModelTitle(ChatJob job) => job.RevitModel.Length > 0 ? job.RevitModel : _conv.Title ?? "";
+
+    /// <summary>What changed in the model since this job's last check sent it back (bug 204); "" for a first check or unknown.</summary>
+    private string ChangedSinceCheck(ChatJob job)
+    {
+        if (job.Reviews == 0 || JobModelTitle(job) is not { Length: > 0 } model) return "";
+        try { return Revit.ChangeTracker.TakeForTitle(model, "check:" + job.Key) is { } c ? JobReview.ChangedLine(c.Changed, c.Deleted) : ""; }
+        catch (Exception) { return ""; }
     }
 }

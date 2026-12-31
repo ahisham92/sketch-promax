@@ -140,7 +140,7 @@ internal static class ChatFocusTests
             code.Contains("WorkedCode.Note(code, description, Name") && code.Contains("WorkedCode.PointerFor(description, code)"), "");
         var jobsPane = Read("src/SketchProMax/Chat/ChatPane.Jobs.cs");
         check("jobs: a check that finds parts not done sends the job back by itself, and the check carries the user's words",
-            jobsPane.Contains("if (JobReview.SendBack(checkedJob))") && jobsPane.Contains("JobReview.FixMessage(checkedJob)") && jobsPane.Contains("StartReview(job.Number, now, AskedWords(job.Created), ChatRecall.Join(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)))")
+            jobsPane.Contains("if (JobReview.SendBack(checkedJob))") && jobsPane.Contains("JobReview.FixMessage(checkedJob)") && jobsPane.Contains("StartReview(job.Number, now, AskedWords(job.Created), ChatRecall.Join(_conv.Recall, ChatRecall.Earlier(_conv.Key, _conv.Id)), ChangedSinceCheck(job))")
             && chat.Contains("each part of your task as done or not"), "");
         var joins = Read("src/SketchProMax/Tools/JoinTools.cs");
         var batch = Read("src/SketchProMax/Tools/ItemBatch.cs");

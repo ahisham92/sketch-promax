@@ -52,6 +52,9 @@ internal static class JobViews
             {
                 var changed = changes.Changed.Take(2000).Select(i => (i, doc.GetElement(new ElementId(i))?.Category?.Name ?? "")).ToList();
                 text = JobViewsMath.Summary(changed, changes.Deleted.Count);
+                // What it placed or moved that isn't clear, in the same answer, so the job fixes it before it calls the
+                // work done and no check has to send it back for it (bug 205).
+                if (AnnotationClear.Report(doc, changes.Changed) is { Length: > 0 } clear) text = text.Length > 0 ? text + "\n\n" + clear : clear;
             }
             var seconds = (DateTime.UtcNow - before.At).TotalSeconds;
             // A job step that held Revit 20 s or more, by tool: the next long hold is found in the log at once (bug 196).
