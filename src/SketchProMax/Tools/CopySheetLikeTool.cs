@@ -33,7 +33,8 @@ public sealed class CopySheetLikeTool : IRevitTool
       "target_views": {"type": "array", "items": {"type": "string"}, "description": "The views to make like them, in the same order."},
       "check_only": {"type": "boolean", "description": "true: change nothing, only list what differs."},
       "parts": {"type": "array", "items": {"type": "string", "enum": ["settings", "grids", "viewports", "tags", "dimensions", "spots", "text", "lines"]}, "description": "Only these parts (default all)."},
-      "match_reach_mm": {"type": "number", "description": "How far (mm, in the model) a matching element may be from where the finished one's element lands. Default 1500."}
+      "match_reach_mm": {"type": "number", "description": "How far (mm, in the model) a matching element may be from where the finished one's element lands. Default 1500."},
+      "max_new": {"type": "integer", "description": "At most this many new annotations in the run (default 300; 150 a view). A view that would get more than its finished example holds gets none and is listed."}
     }
     """;
     public string[] Required => [];
