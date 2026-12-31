@@ -26,6 +26,37 @@ internal static class BerthSheetCopyMath
         return t;
     }
 
+    /// <summary>
+    /// How the names of the finished example become the names of the other one (bug 207): a berth number (as
+    /// <see cref="SwapBerth"/>), and any words, e.g. "ZONE A" for "ZONE B", "LEVEL 02" for "LEVEL 03", "BLOCK 1" for
+    /// "BLOCK 2". A word is swapped only where it stands alone (not inside a longer word or number), in any case; an
+    /// upper-case match is written in upper case.
+    /// </summary>
+    public sealed record Swap(int FromBerth, int ToBerth, IReadOnlyList<(string From, string To)> Words)
+    {
+        public static Swap Berths(int from, int to) => new(from, to, []);
+        public static Swap Of(IEnumerable<(string From, string To)> words) => new(0, 0, words.Where(w => w.From.Trim().Length > 0 && w.From != w.To).Select(w => (w.From.Trim(), w.To.Trim())).ToList());
+        public bool IsEmpty => (FromBerth == 0 || FromBerth == ToBerth) && Words.Count == 0;
+
+        public string Apply(string text)
+        {
+            var t = FromBerth > 0 && ToBerth > 0 ? SwapBerth(text ?? "", FromBerth, ToBerth) : text ?? "";
+            if (Words.Count == 0 || t.Length == 0) return t;
+            // All words at once, so "A" -> "B" and "B" -> "C" don't run into each other.
+            var pattern = string.Join("|", Words.Select(w => w.From).OrderByDescending(w => w.Length).Select(w =>
+                (char.IsLetterOrDigit(w[0]) ? @"(?<![A-Za-z0-9])" : "") + Regex.Escape(w) + (char.IsLetterOrDigit(w[w.Length - 1]) ? @"(?![A-Za-z0-9])" : "")));
+            return Regex.Replace(t, pattern, m =>
+            {
+                var to = Words.First(w => string.Equals(w.From, m.Value, StringComparison.OrdinalIgnoreCase)).To;
+                return m.Value.Any(char.IsLetter) && m.Value == m.Value.ToUpperInvariant() ? to.ToUpperInvariant() : to;
+            }, RegexOptions.IgnoreCase);
+        }
+
+        /// <summary>What it swaps, for the answer: "berth 7 -> 6", "ZONE A -> ZONE B".</summary>
+        public override string ToString() => string.Join(", ",
+            (FromBerth > 0 ? new[] { $"berth {FromBerth} -> {ToBerth}" } : []).Concat(Words.Select(w => $"{w.From} -> {w.To}")));
+    }
+
     /// <summary>The berth a sheet number or view name names: "-07-SC-" or "BERTH 7"; null when none.</summary>
     public static int? BerthOf(string text)
     {
@@ -44,7 +75,11 @@ internal static class BerthSheetCopyMath
     /// view) the one with the same detail number, else the only one of that kind left. Legends and schedules that are
     /// not named after a berth pair with themselves. Each target view is used once.
     /// </summary>
-    public static List<(Placed Source, Placed? Target, string How)> Pair(IList<Placed> source, IList<Placed> target, int from, int to)
+    public static List<(Placed Source, Placed? Target, string How)> Pair(IList<Placed> source, IList<Placed> target, int from, int to) =>
+        Pair(source, target, Swap.Berths(from, to));
+
+    /// <summary>As the berth one, with any swap of names (bug 207).</summary>
+    public static List<(Placed Source, Placed? Target, string How)> Pair(IList<Placed> source, IList<Placed> target, Swap swap)
     {
         var free = target.ToList();
         var pairs = new List<(Placed, Placed?, string)>();
@@ -57,7 +92,7 @@ internal static class BerthSheetCopyMath
         var later = new List<Placed>();
         foreach (var s in source)
         {
-            var name = Norm(SwapBerth(s.Name, from, to));
+            var name = Norm(swap.Apply(s.Name));
             if (Take(t => Norm(t.Name) == name) is { } byName) pairs.Add((s, byName, "name"));
             else later.Add(s);
         }

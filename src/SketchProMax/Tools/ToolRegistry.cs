@@ -32,6 +32,7 @@ public sealed class ToolRegistry
         new SheetReadbackTool(),
         new BerthGapsTool(),
         new CopySheetFromBerthTool(),
+        new CopySheetLikeTool(),
         new ListViewTemplatesTool(),
         new ListTypesTool(),
         new ListRevisionsTool(),

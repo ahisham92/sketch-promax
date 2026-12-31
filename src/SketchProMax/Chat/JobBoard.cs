@@ -114,6 +114,14 @@ internal sealed class ChatJob
     /// <summary>A check of another job's finished work (JobReview): that job's number; 0 for ordinary work. Saved.</summary>
     public int ReviewOf { get; set; }
     /// <summary>
+    /// Its first step, the closest finished example (Tools.JobExample, bug 207), as JSON; "" none. Until it is done
+    /// (<see cref="FirstStepDone"/>) the bridge refuses its code and changes with that call. <see cref="FirstStepSkipped"/>:
+    /// why the job said the example didn't fit, shown to its check. Saved.
+    /// </summary>
+    public string FirstStep { get; set; } = "";
+    public bool FirstStepDone { get; set; }
+    public string FirstStepSkipped { get; set; } = "";
+    /// <summary>
     /// The check of this job's work: "" none, <see cref="JobReview.Pending"/> while a teammate checks it (its report
     /// waits), else the checker's verdict. <see cref="ReviewedBy"/>: the checking job; <see cref="Reviews"/>: checks so far.
     /// </summary>
@@ -908,6 +916,17 @@ internal sealed class JobBoard
     }
 
     /// <summary>The bridge: job <paramref name="key"/> calls a tool that changes the model, so its work gets checked when it finishes.</summary>
+    /// <summary>The bridge: job <paramref name="key"/> took its first step, or said why it doesn't fit (bug 207).</summary>
+    public void MarkFirstStep(string key, string? skipped)
+    {
+        lock (Gate)
+            if (_jobs.FirstOrDefault(j => j.Key == key) is { } job)
+            {
+                job.FirstStepDone = true;
+                if (!string.IsNullOrWhiteSpace(skipped)) job.FirstStepSkipped = skipped!;
+            }
+    }
+
     public void MarkChanged(string key)
     {
         lock (Gate)

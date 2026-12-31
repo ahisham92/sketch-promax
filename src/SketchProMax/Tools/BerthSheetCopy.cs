@@ -292,7 +292,7 @@ internal static class BerthSheetCopy
     /// One annotation for comparing, in the target view's frame: from the source view moved there (with its hosts
     /// matched), or one of the target view's own.
     /// </summary>
-    public static BerthSheetCopyMath.Note? Note(Document doc, ViewPair pair, Element e, bool fromSource, int from, int to)
+    public static BerthSheetCopyMath.Note? Note(Document doc, ViewPair pair, Element e, bool fromSource, BerthSheetCopyMath.Swap names)
     {
         XYZ Where(XYZ p) => fromSource ? pair.Map(p) : p;
         string On(IEnumerable<Reference> refs)
@@ -329,7 +329,7 @@ internal static class BerthSheetCopy
             case TextNote text:
             {
                 var (x, y) = pair.InTarget(Where(text.Coord));
-                var words = fromSource ? BerthSheetCopyMath.SwapBerth(text.Text ?? "", from, to) : text.Text ?? "";
+                var words = fromSource ? names.Apply(text.Text ?? "") : text.Text ?? "";
                 return new("text", type, "", words.Trim(), x, y, e.Id.Value);
             }
             case DetailCurve line when line.GeometryCurve is { IsBound: true } c:
@@ -356,7 +356,7 @@ internal static class BerthSheetCopy
     // ---- Making and moving -----------------------------------------------------------------------------------------
 
     /// <summary>Makes the source annotation again in the target view on the matched elements. Null on success, else why not.</summary>
-    public static string? Make(Document doc, ViewPair pair, Element e, int from, int to)
+    public static string? Make(Document doc, ViewPair pair, Element e, BerthSheetCopyMath.Swap names)
     {
         var v = pair.Target;
         switch (e)
@@ -412,7 +412,7 @@ internal static class BerthSheetCopy
             }
             case TextNote text:
             {
-                var words = BerthSheetCopyMath.SwapBerth(text.Text ?? "", from, to);
+                var words = names.Apply(text.Text ?? "");
                 var made = TextNote.Create(doc, v.Id, pair.Map(text.Coord), text.Width, words, text.GetTypeId());
                 _ = made;
                 return null;
@@ -465,7 +465,7 @@ internal static class BerthSheetCopy
     // ---- View settings and grid heads --------------------------------------------------------------------------------
 
     /// <summary>The source view's look on the target view: template, or scale, detail level, filters, categories and links; title; crop display; hidden elements.</summary>
-    public static List<string> Settings(Document doc, ViewPair pair, int from, int to)
+    public static List<string> Settings(Document doc, ViewPair pair, BerthSheetCopyMath.Swap names)
     {
         var (s, t) = (pair.Source, pair.Target);
         var changed = new List<string>();
@@ -490,7 +490,7 @@ internal static class BerthSheetCopy
             if (a is null || b is null || b.IsReadOnly) return;
             if (a.StorageType == StorageType.String)
             {
-                var want = swap ? BerthSheetCopyMath.SwapBerth(a.AsString() ?? "", from, to) : a.AsString() ?? "";
+                var want = swap ? names.Apply(a.AsString() ?? "") : a.AsString() ?? "";
                 if ((b.AsString() ?? "") != want) Try($"{what} '{want}'", () => b.Set(want));
             }
             else if (a.StorageType == StorageType.Integer && a.AsInteger() != b.AsInteger()) Try(what + (a.AsInteger() != 0 ? " on" : " off"), () => b.Set(a.AsInteger()));
@@ -528,7 +528,7 @@ internal static class BerthSheetCopy
         }
         foreach (var link in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>())
             foreach (var id in new[] { link.Id, link.GetTypeId() }.Distinct())
-                Link(doc, s, t, id, link, from, to, changed);
+                Link(doc, s, t, id, link, names, changed);
         // Elements of this model hidden in the source view are hidden in the target too (their matches).
         var hide = new List<ElementId>();
         foreach (var h in pair.SourceHosts.Where(h => h.Link is null && h.Element.IsHidden(s)))
@@ -539,7 +539,7 @@ internal static class BerthSheetCopy
         return changed;
     }
 
-    private static void Link(Document doc, View s, View t, ElementId id, RevitLinkInstance link, int from, int to, List<string> changed)
+    private static void Link(Document doc, View s, View t, ElementId id, RevitLinkInstance link, BerthSheetCopyMath.Swap names, List<string> changed)
     {
         RevitLinkGraphicsSettings? a, b;
         try { a = s.GetLinkOverrides(id); b = t.GetLinkOverrides(id); }
@@ -549,7 +549,7 @@ internal static class BerthSheetCopy
         if (linked != ElementId.InvalidElementId && link.GetLinkDocument() is { } ld && ld.GetElement(linked) is View lv)
         {
             // The linked model's view of this berth: named like the source's with the berth swapped.
-            var name = BerthSheetCopyMath.SwapBerth(lv.Name, from, to);
+            var name = names.Apply(lv.Name);
             if (name != lv.Name && new FilteredElementCollector(ld).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == name) is { } mine) linked = mine.Id;
         }
         if (b is not null && b.LinkVisibilityType == a.LinkVisibilityType && b.LinkedViewId == linked) return;

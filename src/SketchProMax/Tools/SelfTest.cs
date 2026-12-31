@@ -654,6 +654,13 @@ internal static partial class SelfTest
 
     private static IEnumerable<Case> ChangeCases() =>
     [
+        new("copy_sheet_like", c =>
+        {
+            // Check only, a sheet against itself is refused, so two sheets with the same view kinds: the first two sheets.
+            var sheets = new FilteredElementCollector(c.Doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !x.IsPlaceholder && x.GetAllViewports().Count > 0).OrderBy(x => x.SheetNumber).Take(2).ToList();
+            Need(sheets.Count == 2, "the model has fewer than two sheets with views");
+            return new { source_sheets = new[] { sheets[0].SheetNumber }, target_sheets = new[] { sheets[1].SheetNumber }, check_only = true };
+        }),
         new("copy_sheet_from_berth", c =>
         {
             // Check only, on a berth sheet whose sheet for another berth exists too.
