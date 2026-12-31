@@ -152,6 +152,7 @@ SubmissionPlanTests.Run((name, ok, detail) => Check(name, ok, detail));
 BerthCompletenessTests.Run((name, ok, detail) => Check(name, ok, detail));
 BerthSheetCopyTests.Run((name, ok, detail) => Check(name, ok, detail));
 JobExampleTests.Run((name, ok, detail) => Check(name, ok, detail));
+ModelCopyTests.Run((name, ok, detail) => Check(name, ok, detail));
 TimedOutCodeTests.Run((name, ok, detail) => Check(name, ok, detail));
 DrawingStandardTests.Run((name, ok, detail) => Check(name, ok, detail));
 DrawingFormatTests.Run((name, ok, detail) => Check(name, ok, detail));

@@ -661,6 +661,14 @@ internal static partial class SelfTest
             Need(sheets.Count == 2, "the model has fewer than two sheets with views");
             return new { source_sheets = new[] { sheets[0].SheetNumber }, target_sheets = new[] { sheets[1].SheetNumber }, check_only = true };
         }),
+        new("copy_model_like", c =>
+        {
+            // Check only: two berths' floors as the blocks, with items no floor matches (it lists, it doesn't change).
+            var values = new FilteredElementCollector(c.Doc).OfCategory(BuiltInCategory.OST_Floors).WhereElementIsNotElementType()
+                .Select(f => f.LookupParameter(BerthCompleteness.Parameter)?.AsString()).Where(v => !string.IsNullOrWhiteSpace(v)).Distinct().Take(2).ToList();
+            if (values.Count < 2) throw new Skip("the model has no floors of two berths");
+            return new { source_part = values[0], target_parts = new[] { values[1] }, items = new[] { new { category = "Floors", match = "SELF-TEST-NO-SUCH-ITEM" } }, blocks = new { category = "Floors" }, check_only = true };
+        }),
         new("copy_sheet_from_berth", c =>
         {
             // Check only, on a berth sheet whose sheet for another berth exists too.
