@@ -190,7 +190,7 @@ internal static class JobChecksTests
             !JobReview.SendBack(new ChatJob { State = JobBoard.Done, Review = JobReview.PassedWord }) && !JobReview.SendBack(new ChatJob { State = JobBoard.Done, Review = "The check couldn't finish: usage limit" })
             && !JobReview.SendBack(new ChatJob { State = JobBoard.Done }) && !JobReview.SendBack(new ChatJob { State = JobBoard.Done, Review = JobReview.Pending }), "");
         check("review: the third check reads the last check's not-done parts again first (bug 106)",
-            check3.Task.Contains("This is check 3") && check3.Task.Contains("A104 has no view placed") && check3.Task.Contains("don't check everything again"), check3.Task);
+            check3.Task.Contains("This is check 3") && check3.Task.Contains("A104 has no view placed") && check3.Task.Contains("don't read whole sheets again"), check3.Task);
 
         // Bug 106: parts waiting on the user or on another job pass, are told to the user, and never send the job back.
         var jobs3 = new List<ChatJob>();

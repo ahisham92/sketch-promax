@@ -93,7 +93,24 @@ internal static class ChangeTracker
     /// <summary>From now on the changes of this model are kept for <paramref name="who"/> too (it has just read everything).</summary>
     public static void Watch(Document doc, string who)
     {
-        try { lock (Logs) Watchers[(Key(doc), who)] = new Log { Since = DateTime.Now }; } catch (Exception) { }
+        try { WatchTitle(Key(doc), who); } catch (Exception) { }
+    }
+
+    /// <summary><see cref="Watch"/> by the model's title (any thread: no Revit call).</summary>
+    public static void WatchTitle(string title, string who)
+    {
+        lock (Logs) Watchers[(title, who)] = new Log { Since = DateTime.Now };
+    }
+
+    /// <summary><see cref="TakeFor"/> by the model's title (any thread: no Revit call).</summary>
+    public static Changes? TakeForTitle(string title, string who)
+    {
+        lock (Logs)
+        {
+            if (_app is null || !Watchers.TryGetValue((title, who), out var log) || log.Overflow) { Watchers.Remove((title, who)); return null; }
+            Watchers.Remove((title, who));
+            return new Changes(log.Since, log.Changed, log.Deleted, false);
+        }
     }
 
     /// <summary>The changes of this model are no longer kept for <paramref name="who"/>.</summary>

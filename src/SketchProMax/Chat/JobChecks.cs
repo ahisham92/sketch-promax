@@ -125,7 +125,7 @@ internal static class JobReview
     /// The checking job's task: the job's task and report, what the user asked in their own words (<paramref name="asked"/>,
     /// so a part the task left out is still caught), and how to answer: every part listed and read back, one by one.
     /// </summary>
-    public static string Task(ChatJob done, string asked = "", string rules = "", IReadOnlyList<string>? alongside = null) =>
+    public static string Task(ChatJob done, string asked = "", string rules = "", IReadOnlyList<string>? alongside = null, string changedSince = "") =>
         $"Check the work of job {done.Number} (\"{done.Title}\"), which says it is finished, against what it was asked to do.\n\n" +
         $"Its task:\n{done.Task.Trim()}\n\n" +
         (LaterAsks(done) is { Length: > 0 } later ? $"What it was asked later, while it worked (part of its task too):\n{later}\n\n" : "") +
@@ -137,8 +137,11 @@ internal static class JobReview
             : "") +
         (done.Reviews > 0 && done.LastIssues.Trim().Length > 0
             ? $"This is check {done.Reviews + 1}. The last check found these parts not done, and the job was sent back to finish them:\n" +
-              $"{Cut(done.LastIssues.Trim(), 1500)}\nRead those parts again carefully. The parts the last check found {DoneWord} only need a quick " +
-              "read that they are still there (no pictures unless the job changed them since): don't check everything again from the start.\n\n"
+              $"{Cut(done.LastIssues.Trim(), 1500)}\nRead those parts again carefully. " +
+              (changedSince.Length > 0 ? changedSince + "\n" : "") +
+              $"The parts the last check found {DoneWord} stay {DoneWord}: don't read whole sheets again or take new pictures of what " +
+              "didn't change. Raise a new problem only in the parts sent back or in what changed since the last check; anything else " +
+              "the last check could have seen and didn't raise is not a reason to send the job back now (bug 204).\n\n"
             : "") +
         (alongside is { Count: > 0 }
             ? $"Other jobs worked in the model at the same time: {string.Join(", ", alongside)}. A change one of them made (joins, cuts, " +
@@ -192,9 +195,29 @@ internal static class JobReview
         "nobody has given (a choice the job asked about, a change the user must approve), or another job changed it or does it. " +
         $"{NotDoneWord} is only for what the job itself can still finish now, without asking anyone.\n" +
         "Read each part once, with the tool that reads it directly; don't read the same thing twice.\n" +
+        "Find every problem in this one check (bug 204: jobs went back four times for one sheet, one overlap each time). On each sheet " +
+        "you look at, go over all of it once (every view, tag, dimension, note and match line) and list each problem you see there, " +
+        "not only the first. Where a kind of problem shows once (a tag on a dimension or a match line, a missing dimension, a view " +
+        "past the sheet edge), look for the same kind on every other sheet of the work and list each place with its sheet number.\n" +
         $"If any part is {WaitingWord}, write one line \"{WaitingWord}: \" with those parts, each with the one thing it waits for.\n" +
         $"End with one line: \"{PassedWord}\" when no part is {NotDoneWord} ({WaitingWord} parts don't stop a pass), or \"{IssuesWord}: \" " +
         $"followed by the {NotDoneWord} parts only, each with what to fix.";
+
+    /// <summary>
+    /// What a re-check is told changed in the model since the last check (bug 204), from the change tracker: ids when they
+    /// are few, a count when many, "" when unknown.
+    /// </summary>
+    public static string ChangedLine(IReadOnlyCollection<long>? changed, IReadOnlyCollection<long>? deleted, int most = 80)
+    {
+        if (changed is null || deleted is null) return "";
+        var count = changed.Count + deleted.Count;
+        if (count == 0) return "Nothing in the model changed since the last check, so only the parts sent back can still be open: if the job says it fixed them, read them back.";
+        if (count > most) return $"{count} elements changed in the model since the last check (this job's and others'): read back the parts sent back and what the job says it changed for them.";
+        var ids = string.Join(", ", changed.OrderBy(i => i));
+        return $"Since the last check only these elements changed in the model (this job's and others'): {(ids.Length > 0 ? ids : "none")}" +
+               (deleted.Count > 0 ? $"; deleted: {string.Join(", ", deleted.OrderBy(i => i))}" : "") +
+               ". Read back these and the parts sent back (element_readback, and a picture zoomed to them where they are drawn).";
+    }
 
     /// <summary>The job's later asks: messages it was sent after its task, not the check's send-back or Continue.</summary>
     public static string LaterAsks(ChatJob job)
