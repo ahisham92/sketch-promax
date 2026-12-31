@@ -183,7 +183,7 @@ internal sealed class RevitTargets
             // The same code a third time with only numbers changed: the rest in one call instead.
             if (code && !said && text.Length > 0 && !arguments!.ContainsKey("from")
                 && Tools.JobExample.StepsOf(job).Repeats(text) is { Runs: >= Tools.JobExample.Trials } again)
-                return Text(Tools.JobExample.SameStepRefusal(name, Tools.KeptRun.Ran.IdOf(again.FirstCode), again.Runs), true);
+                return Text(Tools.JobExample.SameStepRefusal(name, Tools.JobExample.IdOf(again.FirstCode), again.Runs), true);
         }
         var result = await CallOnceAsync(name, Tools.JobExample.Without(arguments), ct).ConfigureAwait(false);
         if (job is not null && code && text.Length > 0 && !result.IsError) Tools.JobExample.StepsOf(job).Worked(text);

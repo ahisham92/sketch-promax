@@ -54,7 +54,7 @@ internal static class JobExampleTests
         var twice = steps.Repeats(a.Replace("3409005", "3411372").Replace("BERTH 4", "BERTH 6"));
         check("example (bug 207): the same code with only ids and names changed is one step; after two runs the third is for all the rest",
             once is { Runs: 1 } && twice is { Runs: 2 } && twice.Value.FirstCode == a && steps.Repeats(c) is null && steps.Repeats("return 1;") is null
-            && SameStepRefusal("run_revit_code", KeptRun.Ran.IdOf(a), 2).Contains("each=") && KeptRun.Ran.IdOf(a).StartsWith("r"), $"{once} {twice}");
+            && SameStepRefusal("run_revit_code", KeptRun.Ran.IdOf(a), 2).Contains("each=") && KeptRun.Ran.IdOf(a).StartsWith("r") && IdOf(a) == KeptRun.Ran.IdOf(a), $"{once} {twice}");
 
         var sw = BerthSheetCopyMath.Swap.Of([("ZONE A", "ZONE B"), ("-A-", "-B-")]);
         check("names (bug 207): words swap where they stand alone, upper case kept, several at once",
