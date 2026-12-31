@@ -219,7 +219,7 @@ internal static class BerthSheetCopyMath
     /// not made again); missing when none. Target annotations no source one stands for are extra. Each target one is
     /// used once.
     /// </summary>
-    public static List<(Note? Source, Note? Target, Verdict Verdict, double Off)> Compare(IList<Note> source, IList<Note> target, double same)
+    public static List<(Note? Source, Note? Target, Verdict Verdict, double Off)> Compare(IList<Note> source, IList<Note> target, double same, double near = 0)
     {
         var used = new HashSet<int>();
         var result = new List<(Note?, Note?, Verdict, double)>();
@@ -240,10 +240,145 @@ internal static class BerthSheetCopyMath
             used.Add(best);
             result.Add((s, target[best], bestD <= same && Norm(target[best].Extra) == Norm(s.Extra) ? Verdict.Same : Verdict.Moved, bestD));
         }
+        // Tags whose element wasn't matched (their host stands nowhere in the other view) pair with a tag of the same type
+        // there by place, when the texts differ at most by the design section (piles marked DS03 on one berth, DS04 on
+        // the other): the same tag of the same pile, not one missing and one extra.
+        if (near > 0)
+            for (var i = 0; i < result.Count; i++)
+            {
+                var (s, _, v, _) = result[i];
+                if (v != Verdict.Missing || s is null || s.Kind != "tag" || !(s.On.Length == 0 || s.On.Contains('?'))) continue;
+                int best = -1; double bestD = double.MaxValue;
+                for (var j = 0; j < target.Count; j++)
+                {
+                    if (used.Contains(j)) continue;
+                    var t = target[j];
+                    if (t.Kind != "tag" || t.Type != s.Type || WithoutDesignSection(t.Text) != WithoutDesignSection(s.Text)) continue;
+                    var d = Math.Sqrt((t.X - s.X) * (t.X - s.X) + (t.Y - s.Y) * (t.Y - s.Y));
+                    if (d <= near && d < bestD) { bestD = d; best = j; }
+                }
+                if (best < 0) continue;
+                used.Add(best);
+                result[i] = (s, target[best], bestD <= same ? Verdict.Same : Verdict.Moved, bestD);
+            }
         for (var j = 0; j < target.Count; j++)
             if (!used.Contains(j)) result.Add((null, target[j], Verdict.Extra, 0));
         return result;
     }
+
+    // ---- What may be copied at all (first real runs, 31 Dec 2026) ---------------------------------------------------------
+
+    /// <summary>
+    /// An annotation a view's collector gave, with what decides whether it may be copied: its line style (detail lines),
+    /// whether it is hidden in the view, whether it sits inside the view's crop (with a margin for tags and dimensions
+    /// drawn beside it), and whether an earlier run of this tool made it.
+    /// </summary>
+    public sealed record Candidate(Note Note, string Style, bool Hidden, bool InCrop, bool MadeByUs);
+
+    /// <summary>
+    /// The first real runs (a port model, 31 Dec 2026) copied a shared parent plan's invisible detail lines once per run,
+    /// so they doubled each time (64, 128, 256, 512): a dependent view's collector also gives its parent's annotations,
+    /// including the ones earlier runs made for other berths, most of them outside the view's crop. Only what the view
+    /// itself shows and draws is copied: not invisible or reference lines, not what is hidden in the view, not what lies
+    /// outside its crop, and never what this tool made before.
+    /// </summary>
+    public static bool Copyable(Candidate c) => !c.Hidden && c.InCrop && !c.MadeByUs && !Unseen(c.Style);
+
+    /// <summary>The target's own annotations as compared: what it shows inside its crop (made by us or not).</summary>
+    public static bool Shown(Candidate c) => !c.Hidden && c.InCrop && !Unseen(c.Style);
+
+    /// <summary>Line styles that draw nothing on the sheet: invisible lines and reference or sketch lines.</summary>
+    public static bool Unseen(string style)
+    {
+        if (string.IsNullOrWhiteSpace(style)) return false;
+        var s = style.Trim().ToUpperInvariant();
+        return s.Contains("INVISIBLE") || s.Contains("REFERENCE") || s.StartsWith("<SKETCH", StringComparison.Ordinal) || s.StartsWith("<AREA BOUNDARY", StringComparison.Ordinal)
+               || s.StartsWith("<ROOM SEPARATION", StringComparison.Ordinal) || s.StartsWith("<SPACE SEPARATION", StringComparison.Ordinal);
+    }
+
+    /// <summary>Whether a point is inside a closed outline, or within <paramref name="margin"/> of it. No outline: inside.</summary>
+    public static bool Inside(IList<(double X, double Y)> loop, (double X, double Y) p, double margin = 0)
+    {
+        if (loop.Count < 3) return true;
+        var inside = false;
+        for (int i = 0, j = loop.Count - 1; i < loop.Count; j = i++)
+        {
+            var (a, b) = (loop[i], loop[j]);
+            if ((a.Y > p.Y) != (b.Y > p.Y) && p.X < (b.X - a.X) * (p.Y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+        }
+        if (inside || margin <= 0) return inside;
+        for (int i = 0, j = loop.Count - 1; i < loop.Count; j = i++)
+            if (SegmentDistance(loop[j], loop[i], p) <= margin) return true;
+        return false;
+    }
+
+    private static double SegmentDistance((double X, double Y) a, (double X, double Y) b, (double X, double Y) p)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y, len = dx * dx + dy * dy;
+        var t = len <= 0 ? 0 : Math.Max(0, Math.Min(1, ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / len));
+        double x = a.X + t * dx - p.X, y = a.Y + t * dy - p.Y;
+        return Math.Sqrt(x * x + y * y);
+    }
+
+    /// <summary>
+    /// A view would get far more new annotations than its finished example holds: nothing is made there, and it is
+    /// listed. More than the example's own count can only come from a fault; past <paramref name="limit"/> in one view it
+    /// is stopped too.
+    /// </summary>
+    public static bool Runaway(int toMake, int exampleCount, int limit) => toMake > Math.Max(exampleCount, 0) || toMake > limit;
+
+    /// <summary>
+    /// Whether a viewport may be moved: its outline after the move must stay within the finished sheet's viewport outline,
+    /// grown by <paramref name="grow"/> on each side (on 06-SC-111 a bigger elevation was moved into the title block). A
+    /// viewport of a different size is left where it is and listed.
+    /// </summary>
+    public static bool FitsWhere((double MinX, double MinY, double MaxX, double MaxY) moved, (double MinX, double MinY, double MaxX, double MaxY) example, double grow) =>
+        moved.MinX >= example.MinX - grow && moved.MinY >= example.MinY - grow && moved.MaxX <= example.MaxX + grow && moved.MaxY <= example.MaxY + grow;
+
+    /// <summary>
+    /// The safety limit per view: a view whose matched elements still sit further apart than <paramref name="limit"/>
+    /// after the (piece by piece) fit, or with fewer than three matched, gets no change at all and is listed.
+    /// </summary>
+    public static bool Trusted(int fitted, double rms, double limit) => fitted >= 3 && rms <= limit;
+
+    // ---- Piece by piece on a curved quay ----------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The motion fitted to the <paramref name="k"/> matched pairs nearest to <paramref name="at"/> (in the source view's
+    /// frame), with how far those pairs still are apart after it. One rigid fit for a whole curved part was off by
+    /// 175-433 mm; nearby elements follow the curve piece by piece. Null when fewer than three pairs are known.
+    /// </summary>
+    public static (Rigid2 Motion, double Rms)? LocalFit(IList<(double X, double Y)> from, IList<(double X, double Y)> to, (double X, double Y) at, int k = 8)
+    {
+        if (from.Count < 3 || from.Count != to.Count) return null;
+        var near = Enumerable.Range(0, from.Count)
+            .OrderBy(i => (from[i].X - at.X) * (from[i].X - at.X) + (from[i].Y - at.Y) * (from[i].Y - at.Y))
+            .Take(Math.Max(3, k)).ToList();
+        var f = near.Select(i => from[i]).ToList(); var t = near.Select(i => to[i]).ToList();
+        // A row of points in one line fixes no turn: then the turn of all pairs is kept and only the shift fitted.
+        var spread = Spread(f);
+        var m = spread > 1e-6 ? Rigid2.Fit(f, t) : Rigid2.Fit(f, t, rotate: false);
+        return (m, m.Rms(f, t));
+    }
+
+    private static double Spread(IList<(double X, double Y)> p)
+    {
+        double mx = p.Average(q => q.X), my = p.Average(q => q.Y), sxx = 0, syy = 0, sxy = 0;
+        foreach (var q in p) { sxx += (q.X - mx) * (q.X - mx); syy += (q.Y - my) * (q.Y - my); sxy += (q.X - mx) * (q.Y - my); }
+        var tr = sxx + syy; var det = sxx * syy - sxy * sxy;
+        var big = tr / 2 + Math.Sqrt(Math.Max(0, tr * tr / 4 - det));
+        return big <= 0 ? 0 : (tr - big) / p.Count;
+    }
+
+    /// <summary>The matched pairs (source point, target point) the motion fits to, for <see cref="LocalFit"/>.</summary>
+    public static (List<(double X, double Y)> From, List<(double X, double Y)> To) PairsOf(Rigid2 m, IList<Spot> source, IList<Spot> target, double reach) =>
+        Matched(m, source, target, reach);
+
+    // ---- Tags that differ only by design section ---------------------------------------------------------------------------
+
+    /// <summary>A tag's text without its design-section marks ("P12 DS03" and "P12 DS04" read alike).</summary>
+    public static string WithoutDesignSection(string text) =>
+        Norm(Regex.Replace(text ?? "", @"\bD\.?S\.?\s*-?\s*\d+[A-Z]?\b", " ", RegexOptions.IgnoreCase));
 
     /// <summary>One line per difference that is left, grouped by kind, for the answer; at most <paramref name="max"/> lines.</summary>
     public static List<string> Left(IEnumerable<string> lines, int max = 40)

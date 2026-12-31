@@ -37,17 +37,49 @@ internal static class BerthSheetCopy
         public Rigid2 Motion { get; set; } = Rigid2.Identity;
         public int Fitted { get; set; }
         public double FitRms { get; set; }
+        /// <summary>How far the matched elements still are apart with the piece-by-piece fit (internal feet).</summary>
+        public double LocalRms { get; set; } = double.MaxValue;
         public List<Host> SourceHosts { get; set; } = [];
         public List<Host> TargetHosts { get; set; } = [];
         public double Reach { get; set; } = 1500 * Mm;
         private readonly Dictionary<string, Host?> _matched = new(StringComparer.Ordinal);
+
+        /// <summary>The matched element pairs (source frame, target frame) the motion was fitted to.</summary>
+        public List<(double X, double Y)> PairFrom { get; set; } = [];
+        public List<(double X, double Y)> PairTo { get; set; } = [];
+        private readonly Dictionary<(long, long), (Rigid2 Motion, double Rms)> _local = new();
+
+        /// <summary>
+        /// The motion at a point of the source view: fitted to the nearest matched elements, so a curved part is followed
+        /// piece by piece (one fit for the whole curved part was 175-433 mm off). The whole view's motion where too few are
+        /// matched or the near fit is no better.
+        /// </summary>
+        public (Rigid2 Motion, double Rms) At((double X, double Y) p)
+        {
+            if (PairFrom.Count < 6) return (Motion, FitRms < 1e9 ? FitRms : 0);
+            var cell = ((long)Math.Floor(p.X / (1000 * Mm)), (long)Math.Floor(p.Y / (1000 * Mm)));
+            if (_local.TryGetValue(cell, out var known)) return known;
+            var centre = ((cell.Item1 + 0.5) * 1000 * Mm, (cell.Item2 + 0.5) * 1000 * Mm);
+            var fit = BerthSheetCopyMath.LocalFit(PairFrom, PairTo, centre);
+            var whole = Motion.Rms(Near(centre), NearTo(centre));
+            var result = fit is { } f && f.Rms < whole ? f : (Motion, whole);
+            return _local[cell] = result;
+        }
+
+        private List<int> NearIdx((double X, double Y) at) => Enumerable.Range(0, PairFrom.Count)
+            .OrderBy(i => (PairFrom[i].X - at.X) * (PairFrom[i].X - at.X) + (PairFrom[i].Y - at.Y) * (PairFrom[i].Y - at.Y)).Take(8).ToList();
+        private List<(double X, double Y)> Near((double X, double Y) at) => NearIdx(at).Select(i => PairFrom[i]).ToList();
+        private List<(double X, double Y)> NearTo((double X, double Y) at) => NearIdx(at).Select(i => PairTo[i]).ToList();
+
+        /// <summary>How well the elements near a model point of the source view fit (internal feet).</summary>
+        public double FitAt(XYZ p) => At(From.Local(p)).Rms;
 
         /// <summary>Where a point of the source view lands in the target view (in-plane motion; depth along the view kept).</summary>
         public XYZ Map(XYZ p)
         {
             var (x, y) = From.Local(p);
             var depth = (p - From.Origin).DotProduct(From.Normal);
-            var (u, v) = Motion.Apply((x, y));
+            var (u, v) = At((x, y)).Motion.Apply((x, y));
             return To.Model(u, v) + To.Normal * depth;
         }
 
@@ -130,6 +162,15 @@ internal static class BerthSheetCopy
         }
         foreach (var e in new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().Where(e => !e.ViewSpecific))
             Add(e, null, Transform.Identity);
+        // Only what the view really shows: an element whose middle is outside the crop (an elevation that sees the whole
+        // quay, a dependent plan's parent extent) says nothing about where this view's elements are.
+        var crop = Crop(view);
+        if (crop.Count >= 3)
+        {
+            var f = ViewFrame.Of(view);
+            var margin = 500 * Mm;
+            list.RemoveAll(h => h.GridLine is null && !BerthSheetCopyMath.Inside(crop, f.Local(h.Centre), margin));
+        }
         foreach (var link in new FilteredElementCollector(doc, view.Id).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>())
         {
             if (link.GetLinkDocument() is null) continue;
@@ -163,6 +204,19 @@ internal static class BerthSheetCopy
         var to = pair.TargetHosts.Where(h => h.GridLine is null).Select(h => Spot(pair.To, h)).ToList();
         var (motion, n, rms) = BerthSheetCopyMath.Refine(pair.Motion, from, to, pair.Reach * 2);
         (pair.Motion, pair.Fitted, pair.FitRms) = (motion, n, rms);
+        (pair.PairFrom, pair.PairTo) = BerthSheetCopyMath.PairsOf(motion, from, to, pair.Reach * 2);
+        // How well the view fits piece by piece: each matched element through the motion at its own place.
+        if (pair.PairFrom.Count > 0)
+        {
+            double sum = 0;
+            for (var i = 0; i < pair.PairFrom.Count; i++)
+            {
+                var q = pair.At(pair.PairFrom[i]).Motion.Apply(pair.PairFrom[i]);
+                sum += (q.X - pair.PairTo[i].X) * (q.X - pair.PairTo[i].X) + (q.Y - pair.PairTo[i].Y) * (q.Y - pair.PairTo[i].Y);
+            }
+            pair.LocalRms = Math.Sqrt(sum / pair.PairFrom.Count);
+        }
+        else pair.LocalRms = double.MaxValue;
         return pair;
     }
 
@@ -288,6 +342,44 @@ internal static class BerthSheetCopy
             .Where(e => e is not Dimension d || d.Curve is Line || d is SpotDimension)
             .ToList();
 
+    /// <summary>Where an annotation sits, for the crop test and the fit: a tag's head, a dimension's middle, a text's point, a line's middle.</summary>
+    public static XYZ? Anchor(Element e) => e switch
+    {
+        IndependentTag t => t.TagHeadPosition,
+        SpotDimension sp => sp.HasLeader ? sp.LeaderEndPosition : sp.Origin,
+        Dimension d when d.Curve is Line l => (d.Segments.Size > 0 ? Average(d.Segments.Cast<DimensionSegment>().Select(x => x.Origin)) : d.Origin) ?? l.Origin,
+        TextNote tn => tn.Coord,
+        DetailCurve dc when dc.GeometryCurve is { IsBound: true } c => c.Evaluate(0.5, true),
+        _ => null,
+    };
+
+    /// <summary>
+    /// The annotations of a view that count (first real runs, 31 Dec 2026): what it shows inside its crop (40 mm on paper
+    /// around it for tags and strings drawn beside it), not hidden, not invisible or reference lines. For the finished
+    /// example also never what this tool made before (a dependent view also gives its parent's annotations, and those
+    /// include what earlier runs made for other views).
+    /// </summary>
+    public static List<Element> Counted(Document doc, View view, bool example, out int left)
+    {
+        var all = Annotations(doc, view);
+        var frame = ViewFrame.Of(view);
+        var crop = Crop(view);
+        var margin = 40 * Mm * Math.Max(1, view.Scale);
+        var kept = new List<Element>();
+        foreach (var e in all)
+        {
+            var at = Anchor(e);
+            var style = e is DetailCurve dc ? dc.LineStyle?.Name ?? "" : "";
+            bool hidden;
+            try { hidden = e.IsHidden(view); } catch (Autodesk.Revit.Exceptions.ApplicationException) { hidden = false; }
+            var c = new BerthSheetCopyMath.Candidate(new("", "", "", "", 0, 0), style, hidden,
+                at is null || BerthSheetCopyMath.Inside(crop, frame.Local(at), margin), example && SheetCopyLedger.Made(doc, e.UniqueId));
+            if (example ? BerthSheetCopyMath.Copyable(c) : BerthSheetCopyMath.Shown(c)) kept.Add(e);
+        }
+        left = all.Count - kept.Count;
+        return kept;
+    }
+
     /// <summary>
     /// One annotation for comparing, in the target view's frame: from the source view moved there (with its hosts
     /// matched), or one of the target view's own.
@@ -356,8 +448,12 @@ internal static class BerthSheetCopy
     // ---- Making and moving -----------------------------------------------------------------------------------------
 
     /// <summary>Makes the source annotation again in the target view on the matched elements. Null on success, else why not.</summary>
-    public static string? Make(Document doc, ViewPair pair, Element e, BerthSheetCopyMath.Swap names)
+    public static string? Make(Document doc, ViewPair pair, Element e, BerthSheetCopyMath.Swap names) => Make(doc, pair, e, names, out _);
+
+    /// <summary>As <see cref="Make(Document, ViewPair, Element, BerthSheetCopyMath.Swap)"/>, with the annotation made.</summary>
+    public static string? Make(Document doc, ViewPair pair, Element e, BerthSheetCopyMath.Swap names, out Element? madeElement)
     {
+        madeElement = null;
         var v = pair.Target;
         switch (e)
         {
@@ -378,6 +474,7 @@ internal static class BerthSheetCopy
                     if (tag.HasLeaderElbow(refs[0])) made.SetLeaderElbow(mr, pair.Map(tag.GetLeaderElbow(refs[0])));
                 }
                 made.TagHeadPosition = pair.Map(tag.TagHeadPosition);
+                madeElement = made;
                 return null;
             }
             case SpotDimension spot:
@@ -391,6 +488,7 @@ internal static class BerthSheetCopy
                 try { if (spot.HasLeader) bend = pair.Map(spot.LeaderShoulderPosition); } catch (Autodesk.Revit.Exceptions.ApplicationException) { }
                 var made = doc.Create.NewSpotElevation(v, r, o, bend, end, o, spot.HasLeader);
                 made.ChangeTypeId(spot.GetTypeId());
+                madeElement = made;
                 return null;
             }
             case Dimension dim when dim.Curve is Line line:
@@ -408,19 +506,20 @@ internal static class BerthSheetCopy
                 var made = doc.Create.NewDimension(v, Line.CreateBound(p, p + pair.MapDirection(line.Direction).Normalize()), ra, dim.DimensionType);
                 if (made is null) return "Revit made no dimension";
                 if (dim.Segments.Size == 0) { made.Prefix = dim.Prefix; made.Suffix = dim.Suffix; made.Above = dim.Above; made.Below = dim.Below; }
+                madeElement = made;
                 return null;
             }
             case TextNote text:
             {
                 var words = names.Apply(text.Text ?? "");
-                var made = TextNote.Create(doc, v.Id, pair.Map(text.Coord), text.Width, words, text.GetTypeId());
-                _ = made;
+                madeElement = TextNote.Create(doc, v.Id, pair.Map(text.Coord), text.Width, words, text.GetTypeId());
                 return null;
             }
             case DetailCurve line when line.GeometryCurve is { IsBound: true } c && c is Line:
             {
                 var made = doc.Create.NewDetailCurve(v, Line.CreateBound(pair.Map(c.GetEndPoint(0)), pair.Map(c.GetEndPoint(1))));
                 made.LineStyle = line.LineStyle;
+                madeElement = made;
                 return null;
             }
         }
@@ -634,7 +733,14 @@ internal static class BerthSheetCopy
         if (CropOnSheet(pair.Source, sp) is { } a && CropOnSheet(pair.Target, tp) is { } b)
         {
             var d = new XYZ(a.X - b.X, a.Y - b.Y, 0);
-            if (d.GetLength() > 0.5 * Mm) { tp.SetBoxCenter(tp.GetBoxCenter() + d); changed.Add($"moved {d.GetLength() / Mm:0} mm on the sheet"); }
+            if (d.GetLength() > 0.5 * Mm)
+            {
+                var o = tp.GetBoxOutline(); var e = sp.GetBoxOutline();
+                var moved = (o.MinimumPoint.X + d.X, o.MinimumPoint.Y + d.Y, o.MaximumPoint.X + d.X, o.MaximumPoint.Y + d.Y);
+                var example = (e.MinimumPoint.X, e.MinimumPoint.Y, e.MaximumPoint.X, e.MaximumPoint.Y);
+                if (BerthSheetCopyMath.FitsWhere(moved, example, 25 * Mm)) { tp.SetBoxCenter(tp.GetBoxCenter() + d); changed.Add($"moved {d.GetLength() / Mm:0} mm on the sheet"); }
+                else changed.Add($"not moved on the sheet: it is {(o.MaximumPoint.X - o.MinimumPoint.X) / Mm:0} x {(o.MaximumPoint.Y - o.MinimumPoint.Y) / Mm:0} mm against {(e.MaximumPoint.X - e.MinimumPoint.X) / Mm:0} x {(e.MaximumPoint.Y - e.MinimumPoint.Y) / Mm:0} mm on the finished sheet, so the same place would run past it (left for a look)");
+            }
         }
         return changed;
     }

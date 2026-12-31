@@ -35,7 +35,8 @@ public sealed class CopySheetFromBerthTool : IRevitTool
       "target_berths": {"type": "array", "items": {"type": "integer"}, "description": "The berths to make like it, e.g. [4, 5, 6]. Their sheets are found by the sheet number with the berth swapped (07-SC-101 -> 06-SC-101)."},
       "check_only": {"type": "boolean", "description": "true: change nothing, only list what differs."},
       "parts": {"type": "array", "items": {"type": "string", "enum": ["settings", "grids", "viewports", "tags", "dimensions", "spots", "text", "lines"]}, "description": "Only these parts (default all)."},
-      "match_reach_mm": {"type": "number", "description": "How far (mm, in the model) a matching element may be from where the finished berth's element lands. Default 1500."}
+      "match_reach_mm": {"type": "number", "description": "How far (mm, in the model) a matching element may be from where the finished berth's element lands. Default 1500."},
+      "max_new": {"type": "integer", "description": "At most this many new annotations in the run (default 300; 150 a view). A view that would get more than its finished example holds gets none and is listed."}
     }
     """;
     public string[] Required => ["source_sheets", "target_berths"];
@@ -102,6 +103,14 @@ public sealed class CopySheetFromBerthTool : IRevitTool
         public bool CheckOnly { get; init; }
         public required HashSet<string> Parts { get; init; }
         public double ReachMm { get; init; } = 1500;
+        /// <summary>At most this many new annotations in one run, and <see cref="ViewLimit"/> in one view (max_new).</summary>
+        public int MaxNew { get; init; } = 300;
+        public int ViewLimit => Math.Min(MaxNew, 150);
+        /// <summary>An annotation whose nearby elements fit worse than this (mm) is left out and listed.</summary>
+        public double BadFitMm { get; init; } = 60;
+        /// <summary>A view whose elements fit worse than this (mm) gets no change at all and is listed.</summary>
+        public double ViewFitMm { get; init; } = 50;
+        private int _planned;
         public List<SheetWork> Sheets { get; } = [];
         private int _sheet, _view;
         private readonly Queue<Action<Document>> _todo = new();
@@ -171,6 +180,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             {
                 Model = doc.Title, CheckOnly = args.OptBool("check_only"), Parts = args.StringList("parts").Select(p => p.Trim().ToLowerInvariant()).ToHashSet(),
                 ReachMm = args.OptDouble("match_reach_mm") is > 0 and var r ? r : 1500,
+                MaxNew = args.OptLong("max_new") is > 0 and var mx ? (int)mx : 300,
             };
             var missing = new List<string>();
             foreach (var s in sources)
@@ -212,6 +222,7 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             {
                 Model = doc.Title, CheckOnly = args.OptBool("check_only"), Parts = args.StringList("parts").Select(p => p.Trim().ToLowerInvariant()).ToHashSet(),
                 ReachMm = args.OptDouble("match_reach_mm") is > 0 and var r ? r : 1500,
+                MaxNew = args.OptLong("max_new") is > 0 and var mx ? (int)mx : 300,
             };
             var missing = new List<string>();
             ViewSheet? SheetOf(string text)
@@ -349,9 +360,16 @@ public sealed class CopySheetFromBerthTool : IRevitTool
                 }
                 return;
             }
-            if (pair.Fitted < 3 && sv.ViewType == tv.ViewType)
-                work.Left.Add($"only {pair.Fitted} element(s) of the two views could be matched, so positions follow the crops only: check this view");
             if (sv.ViewType != tv.ViewType) return;
+            work.FitMm = pair.LocalRms < 1e9 ? pair.LocalRms / BerthSheetCopy.Mm : -1;
+            // The safety limit: a view that doesn't fit its finished example closely gets no change at all.
+            if (!BerthSheetCopyMath.Trusted(pair.Fitted, pair.LocalRms, ViewFitMm * BerthSheetCopy.Mm))
+            {
+                work.Left.Add(pair.Fitted < 3
+                    ? $"only {pair.Fitted} element(s) of the two views could be matched: nothing changed in this view, look at it"
+                    : $"the two views fit only to {pair.LocalRms / BerthSheetCopy.Mm:0} mm on {pair.Fitted} elements (limit {ViewFitMm:0} mm): nothing changed in this view, look at it");
+                return;
+            }
             var names = sheet.Names;
             // The look first (a view template or filter decides what shows), then the grid heads, then the viewport.
             if (Wants("settings")) Changes(doc, work, "view settings", () => BerthSheetCopy.Settings(doc, pair, names));
@@ -362,15 +380,30 @@ public sealed class CopySheetFromBerthTool : IRevitTool
             var kinds = new[] { ("tag", "tags"), ("dimension", "dimensions"), ("spot", "spots"), ("text", "text"), ("line", "lines") }
                 .Where(k => Wants(k.Item2)).Select(k => k.Item1).ToHashSet();
             if (kinds.Count == 0) return;
-            var source = BerthSheetCopy.Annotations(doc, sv);
-            var target = BerthSheetCopy.Annotations(doc, tv);
+            // Only what each view itself shows inside its crop, never invisible lines or what this tool made before.
+            var source = BerthSheetCopy.Counted(doc, sv, example: true, out _);
+            var target = BerthSheetCopy.Counted(doc, tv, example: false, out _);
             var sn = source.Select(e => (e, n: BerthSheetCopy.Note(doc, pair, e, true, names))).Where(x => x.n is not null && kinds.Contains(x.n.Kind)).ToList();
             var tn = target.Select(e => (e, n: BerthSheetCopy.Note(doc, pair, e, false, names))).Where(x => x.n is not null && kinds.Contains(x.n.Kind)).ToList();
             var same = Math.Max(1.5 * tv.Scale, 50) * BerthSheetCopy.Mm;
-            var verdicts = BerthSheetCopyMath.Compare(sn.Select(x => x.n!).ToList(), tn.Select(x => x.n!).ToList(), same);
+            var verdicts = BerthSheetCopyMath.Compare(sn.Select(x => x.n!).ToList(), tn.Select(x => x.n!).ToList(), same, ReachMm * BerthSheetCopy.Mm);
             var byId = source.Concat(target).GroupBy(e => e.Id.Value).ToDictionary(g => g.Key, g => g.First());
+            // A run that would add far more than the example holds is a fault, not work: nothing is made in this view.
+            var toMake = verdicts.Count(v => v.Verdict == BerthSheetCopyMath.Verdict.Missing);
+            var stopMaking = !CheckOnly && (BerthSheetCopyMath.Runaway(toMake, sn.Count, ViewLimit) || _planned + toMake > MaxNew);
+            if (stopMaking)
+                work.Left.Add($"would add {toMake} annotations (the finished view has {sn.Count}; this run's limit is {MaxNew}, {ViewLimit} a view): nothing made here, look at this view");
+            else _planned += toMake;
             foreach (var (s, t, verdict, off) in verdicts)
             {
+                // Where the elements near it fit badly (a curve the fit can't follow), it is left out and listed.
+                if (s is not null && verdict is BerthSheetCopyMath.Verdict.Missing or BerthSheetCopyMath.Verdict.Moved
+                    && BerthSheetCopy.Anchor(byId[s.Id]) is { } at && pair.FitAt(at) is var fit && fit > BadFitMm * BerthSheetCopy.Mm)
+                {
+                    work.Left.Add($"{s.Kind} {Label(s)} left out: the elements near it fit only to {fit / BerthSheetCopy.Mm:0} mm, so its place can't be trusted");
+                    continue;
+                }
+                if (verdict == BerthSheetCopyMath.Verdict.Missing && stopMaking) continue;
                 switch (verdict)
                 {
                     case BerthSheetCopyMath.Verdict.Same: work.Same++; break;
@@ -392,9 +425,14 @@ public sealed class CopySheetFromBerthTool : IRevitTool
                         _todo.Enqueue(d =>
                         {
                             string? why = null;
-                            var err = Write(d, "Sketch ProMax: annotation as on the finished example", () => why = BerthSheetCopy.Make(d, pair, me, names));
+                            Element? made = null;
+                            var err = Write(d, "Sketch ProMax: annotation as on the finished example", () => why = BerthSheetCopy.Make(d, pair, me, names, out made));
                             if (err is not null || why is not null) work.Left.Add($"missing {s.Kind} {Label(s)}: {why ?? err}");
-                            else work.Made++;
+                            else
+                            {
+                                work.Made++;
+                                if (made is not null && made.IsValidObject) SheetCopyLedger.Add(d, [made.UniqueId]);
+                            }
                         });
                         break;
                 }
