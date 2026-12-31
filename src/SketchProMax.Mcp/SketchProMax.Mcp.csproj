@@ -20,6 +20,7 @@
     <!-- The tool list, the way to the Revit windows and read_pdf_part, shared with the chat's connection inside Revit (Bridge.ChatMcp). -->
     <Compile Include="..\SketchProMax\Bridge\ConnectorTools.cs" Link="ConnectorTools.cs" />
     <Compile Include="..\SketchProMax\Bridge\RevitTargets.cs" Link="RevitTargets.cs" />
+    <Compile Include="..\SketchProMax\Tools\JobExample.Gate.cs" Link="JobExample.Gate.cs" />
     <Compile Include="..\SketchProMax\Bridge\ReaderCopyMath.cs" Link="ReaderCopyMath.cs" />
     <Compile Include="..\SketchProMax\Bridge\PdfPartReader.cs" Link="PdfPartReader.cs" />
     <Compile Include="..\SketchProMax\Chat\ChildProcess.cs" Link="ChildProcess.cs" />
