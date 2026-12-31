@@ -33,6 +33,7 @@ public sealed class ToolRegistry
         new BerthGapsTool(),
         new CopySheetFromBerthTool(),
         new CopySheetLikeTool(),
+        new CopyModelLikeTool(),
         new ListViewTemplatesTool(),
         new ListTypesTool(),
         new ListRevisionsTool(),
